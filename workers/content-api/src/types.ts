@@ -6,6 +6,8 @@ export interface Env {
   ROOT_ASSETS_BUCKET: R2Bucket;
   ALLOWED_ORIGINS: string;
   API_TOKEN?: string;
+  /** 個人大廳專用的限定權杖，只能打 lobby-token.ts 的白名單路由 */
+  LOBBY_TOKEN?: string;
   JWT_SECRET?: string;
   BOOTSTRAP_TOKEN?: string;
   /** visitor-counter Worker base URL，供 /api/widget/discord-stats 拿文件站訪客數 */

@@ -76,6 +76,7 @@ import {
   findGalleryByStoryKey,
 } from './visuals-gallery';
 import { handleRootRoutes } from './root-routes';
+import { isLobbyToken, lobbyScopeGate } from './lobby-token';
 import { handleUepRoutes } from './uep-auth';
 import { purgeExpiredThrottleBuckets } from './uep-throttle';
 import { buildDiscordStats } from './widget-stats';
@@ -315,6 +316,8 @@ async function isAuthorized(request: Request, env: Env): Promise<boolean> {
   const token = auth?.startsWith('Bearer ') ? auth.slice(7) : auth;
   // CLI / sync 腳本用 API_TOKEN。
   if (env.API_TOKEN && token === env.API_TOKEN) return true;
+  // 大廳限定權杖：路徑範圍已由 fetch 開頭的 lobbyScopeGate 擋過。
+  if (isLobbyToken(request, env)) return true;
   // 其餘一律真正驗證 admin JWT（與 assets 端點一致）：
   // 正式與 test worker 都設 JWT_SECRET → requireJwt 走本地 verifyJwt。
   // 本機 dev（無 JWT_SECRET 無 API_TOKEN）時 requireJwt 回 dev user → 放行。
@@ -1924,6 +1927,10 @@ export default {
     }
 
     const path = url.pathname;
+
+    // ---- 大廳限定權杖的路由範圍（必須排在所有路由之前） ----
+    const lobbyDenied = lobbyScopeGate(request, env, path, cors);
+    if (lobbyDenied) return lobbyDenied;
 
     // ---- UEP 讀者路由（/api/uep/*，含公開的註冊/登入，必須在 API_TOKEN guard 之前） ----
     const uepResponse = await handleUepRoutes(
