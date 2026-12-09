@@ -24,10 +24,14 @@ interface LobbyRoute {
 const ID = '[a-z0-9][a-z0-9_-]*';
 const KEY = '[a-z][a-z0-9-]*';
 
+/** 世界觀站（文件站）開放給大廳編輯的區塊；purge／sync／recent 不是區塊，不可改成 [a-z]+ */
+const UEP_AREAS = '(?:history|echoes|visuals|concepts|storage)';
+
 /**
- * 白名單：主站內容的讀取與新增／修改。刻意不含 DELETE、資產、文件站
- * pages、同步／purge／reset 與帳號相關路由。新增路由時同步補
- * `__tests__/lobby-token.test.ts`。
+ * 白名單：主站內容與世界觀站各區塊頁面的讀取與新增／修改。
+ * 世界觀站的 PUT 也涵蓋同層排序（`/:area/reorder`）。刻意不含 DELETE、
+ * 資產、首頁 zone、旗標／設定、同步／purge／reset 與帳號相關路由。
+ * 新增路由時同步補 `__tests__/lobby-token.test.ts`。
  */
 export const LOBBY_ROUTES: readonly LobbyRoute[] = [
   { methods: ['GET'], pattern: /^\/api\/health$/ },
@@ -46,6 +50,16 @@ export const LOBBY_ROUTES: readonly LobbyRoute[] = [
   },
   { methods: ['GET'], pattern: /^\/api\/root\/cards$/ },
   { methods: ['GET', 'PUT'], pattern: new RegExp(`^/api/root/cards/${KEY}$`) },
+  // 世界觀站：列表、樹狀結構、單頁讀寫、metadata 局部更新
+  { methods: ['GET'], pattern: new RegExp(`^/api/content/${UEP_AREAS}$`) },
+  {
+    methods: ['GET', 'PUT'],
+    pattern: new RegExp(`^/api/content/${UEP_AREAS}/.+$`),
+  },
+  {
+    methods: ['PATCH'],
+    pattern: new RegExp(`^/api/content/${UEP_AREAS}/.+/metadata$`),
+  },
 ];
 
 export function isLobbyRouteAllowed(method: string, path: string): boolean {

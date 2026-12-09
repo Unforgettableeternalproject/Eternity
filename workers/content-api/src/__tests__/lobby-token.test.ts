@@ -61,6 +61,13 @@ describe('isLobbyRouteAllowed', () => {
     ['PUT', '/api/root/singletons/about'],
     ['GET', '/api/root/cards'],
     ['PUT', '/api/root/cards/now-playing'],
+    ['GET', '/api/content/history'],
+    ['GET', '/api/content/history/tree'],
+    ['GET', '/api/content/echoes/album-1/song-2'],
+    ['PUT', '/api/content/history/chapter-1'],
+    ['PUT', '/api/content/visuals/gallery/item-3'],
+    ['PUT', '/api/content/concepts/reorder'],
+    ['PATCH', '/api/content/storage/box-1/metadata'],
   ])('允許 %s %s', (method, path) => {
     expect(isLobbyRouteAllowed(method, path)).toBe(true);
   });
@@ -73,8 +80,15 @@ describe('isLobbyRouteAllowed', () => {
     ['POST', '/api/root/assets'],
     ['DELETE', '/api/root/assets/batch'],
     ['GET', '/api/root/assets'],
-    ['PUT', '/api/content/history/chapter-1'],
-    ['GET', '/api/content/history'],
+    ['DELETE', '/api/content/history/chapter-1'],
+    ['POST', '/api/content/history/chapter-1'],
+    ['PUT', '/api/content/history'],
+    ['PUT', '/api/content/portal/x'],
+    ['GET', '/api/content/recent'],
+    ['GET', '/api/content/sync/status'],
+    ['PUT', '/api/homepage/history'],
+    ['POST', '/api/flags'],
+    ['POST', '/api/assets'],
     ['POST', '/api/content/purge'],
     ['POST', '/api/content/sync/import'],
     ['POST', '/api/test/reset'],
@@ -135,7 +149,7 @@ describe('LOBBY_TOKEN 端到端', () => {
     const e = lobbyEnv();
     const cases: Request[] = [
       req('/api/root/updates/lobby-e2e', { method: 'DELETE', token: LOBBY }),
-      putJson('/api/content/history/lobby-e2e', { title: 'x' }, LOBBY),
+      req('/api/content/history/lobby-e2e', { method: 'DELETE', token: LOBBY }),
       req('/api/content/purge', { method: 'POST', token: LOBBY }),
       req('/api/test/reset', { method: 'POST', token: LOBBY }),
       req('/api/root/assets', { method: 'POST', token: LOBBY }),
@@ -146,9 +160,32 @@ describe('LOBBY_TOKEN 端到端', () => {
     }
   });
 
+  it('可新增並讀回世界觀站頁面', async () => {
+    const e = lobbyEnv();
+    const put = await worker.fetch(
+      putJson(
+        '/api/content/storage/lobby-e2e',
+        { title: '大廳測試頁', content: [] },
+        LOBBY
+      ),
+      e,
+      ctx
+    );
+    expect(put.ok).toBe(true);
+
+    const get = await worker.fetch(
+      req('/api/content/storage/lobby-e2e', { token: LOBBY }),
+      e,
+      ctx
+    );
+    expect(get.status).toBe(200);
+    const json = (await get.json()) as { data?: { title?: string } };
+    expect(json.data?.title).toBe('大廳測試頁');
+  });
+
   it('白名單外的讀取也回 403，不會降級成訪客', async () => {
     const res = await worker.fetch(
-      req('/api/content/history', { token: LOBBY }),
+      req('/api/content/recent', { token: LOBBY }),
       lobbyEnv(),
       ctx
     );
