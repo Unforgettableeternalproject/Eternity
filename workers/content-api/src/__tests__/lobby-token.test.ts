@@ -68,27 +68,41 @@ describe('isLobbyRouteAllowed', () => {
     ['PUT', '/api/content/visuals/gallery/item-3'],
     ['PUT', '/api/content/concepts/reorder'],
     ['PATCH', '/api/content/storage/box-1/metadata'],
+    ['DELETE', '/api/root/updates/lobby-1'],
+    ['DELETE', '/api/root/projects/utopia'],
+    ['DELETE', '/api/content/history/chapter-1'],
+    ['GET', '/api/assets'],
+    ['POST', '/api/assets'],
+    ['GET', '/api/assets/images/a.png'],
+    ['POST', '/api/root/assets'],
+    ['GET', '/api/root/assets'],
+    ['HEAD', '/api/root/assets/images/projects/demo.png'],
   ])('允許 %s %s', (method, path) => {
     expect(isLobbyRouteAllowed(method, path)).toBe(true);
   });
 
   it.each([
-    ['DELETE', '/api/root/updates/lobby-1'],
     ['POST', '/api/root/updates'],
+    ['DELETE', '/api/root/singletons/about'],
+    ['DELETE', '/api/root/cards/now-playing'],
     ['PUT', '/api/root/updates/a/b'],
     ['PUT', '/api/root/updates/'],
-    ['POST', '/api/root/assets'],
     ['DELETE', '/api/root/assets/batch'],
-    ['GET', '/api/root/assets'],
-    ['DELETE', '/api/content/history/chapter-1'],
+    ['DELETE', '/api/root/assets/images/a.png'],
+    ['GET', '/api/root/assets/deleted'],
+    ['POST', '/api/root/assets/deleted/purge'],
+    ['DELETE', '/api/assets/images/a.png'],
+    ['DELETE', '/api/assets/batch'],
+    ['POST', '/api/assets/rename'],
+    ['GET', '/api/assets/deleted'],
     ['POST', '/api/content/history/chapter-1'],
+    ['DELETE', '/api/content/history'],
     ['PUT', '/api/content/history'],
     ['PUT', '/api/content/portal/x'],
     ['GET', '/api/content/recent'],
     ['GET', '/api/content/sync/status'],
     ['PUT', '/api/homepage/history'],
     ['POST', '/api/flags'],
-    ['POST', '/api/assets'],
     ['POST', '/api/content/purge'],
     ['POST', '/api/content/sync/import'],
     ['POST', '/api/test/reset'],
@@ -148,11 +162,11 @@ describe('LOBBY_TOKEN 端到端', () => {
   it('白名單外的寫入回 403', async () => {
     const e = lobbyEnv();
     const cases: Request[] = [
-      req('/api/root/updates/lobby-e2e', { method: 'DELETE', token: LOBBY }),
-      req('/api/content/history/lobby-e2e', { method: 'DELETE', token: LOBBY }),
+      req('/api/root/assets/images/x.png', { method: 'DELETE', token: LOBBY }),
+      req('/api/assets/batch', { method: 'DELETE', token: LOBBY }),
       req('/api/content/purge', { method: 'POST', token: LOBBY }),
       req('/api/test/reset', { method: 'POST', token: LOBBY }),
-      req('/api/root/assets', { method: 'POST', token: LOBBY }),
+      putJson('/api/settings', {}, LOBBY),
     ];
     for (const r of cases) {
       const res = await worker.fetch(r, e, ctx);
@@ -183,6 +197,33 @@ describe('LOBBY_TOKEN 端到端', () => {
     expect(json.data?.title).toBe('大廳測試頁');
   });
 
+  it('可軟刪除世界觀站頁面與主站更新', async () => {
+    const e = lobbyEnv();
+    await worker.fetch(
+      putJson('/api/content/storage/lobby-del', { title: '待刪' }, LOBBY),
+      e,
+      ctx
+    );
+    const delPage = await worker.fetch(
+      req('/api/content/storage/lobby-del', { method: 'DELETE', token: LOBBY }),
+      e,
+      ctx
+    );
+    expect(delPage.ok).toBe(true);
+
+    await worker.fetch(
+      putJson('/api/root/updates/lobby-del', updateBody, LOBBY),
+      e,
+      ctx
+    );
+    const delUpdate = await worker.fetch(
+      req('/api/root/updates/lobby-del', { method: 'DELETE', token: LOBBY }),
+      e,
+      ctx
+    );
+    expect(delUpdate.ok).toBe(true);
+  });
+
   it('白名單外的讀取也回 403，不會降級成訪客', async () => {
     const res = await worker.fetch(
       req('/api/content/recent', { token: LOBBY }),
@@ -203,7 +244,7 @@ describe('LOBBY_TOKEN 端到端', () => {
 
   it('API_TOKEN 不受大廳白名單限制', async () => {
     const res = await worker.fetch(
-      req('/api/root/updates/lobby-e2e', { method: 'DELETE', token: API }),
+      req('/api/content/sync/status', { token: API }),
       lobbyEnv(),
       ctx
     );

@@ -27,39 +27,57 @@ const KEY = '[a-z][a-z0-9-]*';
 /** 世界觀站（文件站）開放給大廳編輯的區塊；purge／sync／recent 不是區塊，不可改成 [a-z]+ */
 const UEP_AREAS = '(?:history|echoes|visuals|concepts|storage)';
 
+/** 資產子路徑中屬於管理／同步操作的保留字，不當作檔案 key 放行 */
+const ASSET_KEY = '(?!(?:deleted|batch|rename)(?:/|$)).+';
+
 /**
- * 白名單：主站內容與世界觀站各區塊頁面的讀取與新增／修改。
- * 世界觀站的 PUT 也涵蓋同層排序（`/:area/reorder`）。刻意不含 DELETE、
- * 資產、首頁 zone、旗標／設定、同步／purge／reset 與帳號相關路由。
+ * 白名單：主站內容與世界觀站各區塊頁面的讀取、新增／修改與軟刪除，
+ * 加上兩站資產的列表、讀取與上傳。世界觀站的 PUT 也涵蓋同層排序
+ * （`/:area/reorder`）。
+ *
+ * 刻意不含：資產刪除（R2 實體刪除，無法復原）與 rename、內容硬刪除
+ * purge、首頁 zone、旗標／設定、同步／reset 與帳號相關路由。
  * 新增路由時同步補 `__tests__/lobby-token.test.ts`。
  */
 export const LOBBY_ROUTES: readonly LobbyRoute[] = [
   { methods: ['GET'], pattern: /^\/api\/health$/ },
+  // 主站內容（DELETE 皆為軟刪除）
   { methods: ['GET'], pattern: /^\/api\/root\/projects$/ },
   {
-    methods: ['GET', 'PUT'],
+    methods: ['GET', 'PUT', 'DELETE'],
     pattern: new RegExp(`^/api/root/projects/${ID}$`),
   },
   { methods: ['GET'], pattern: /^\/api\/root\/links$/ },
-  { methods: ['GET', 'PUT'], pattern: new RegExp(`^/api/root/links/${ID}$`) },
+  {
+    methods: ['GET', 'PUT', 'DELETE'],
+    pattern: new RegExp(`^/api/root/links/${ID}$`),
+  },
   { methods: ['GET'], pattern: /^\/api\/root\/updates$/ },
-  { methods: ['GET', 'PUT'], pattern: new RegExp(`^/api/root/updates/${ID}$`) },
+  {
+    methods: ['GET', 'PUT', 'DELETE'],
+    pattern: new RegExp(`^/api/root/updates/${ID}$`),
+  },
   {
     methods: ['GET', 'PUT'],
     pattern: new RegExp(`^/api/root/singletons/${KEY}$`),
   },
   { methods: ['GET'], pattern: /^\/api\/root\/cards$/ },
   { methods: ['GET', 'PUT'], pattern: new RegExp(`^/api/root/cards/${KEY}$`) },
-  // 世界觀站：列表、樹狀結構、單頁讀寫、metadata 局部更新
+  // 世界觀站：列表、樹狀結構、單頁讀寫與軟刪除、metadata 局部更新
   { methods: ['GET'], pattern: new RegExp(`^/api/content/${UEP_AREAS}$`) },
   {
-    methods: ['GET', 'PUT'],
+    methods: ['GET', 'PUT', 'DELETE'],
     pattern: new RegExp(`^/api/content/${UEP_AREAS}/.+$`),
   },
   {
     methods: ['PATCH'],
     pattern: new RegExp(`^/api/content/${UEP_AREAS}/.+/metadata$`),
   },
+  // 資產：列表、上傳、讀取單檔（不含刪除與 rename）
+  { methods: ['GET', 'POST'], pattern: /^\/api\/assets$/ },
+  { methods: ['GET'], pattern: new RegExp(`^/api/assets/${ASSET_KEY}$`) },
+  { methods: ['GET', 'POST'], pattern: /^\/api\/root\/assets$/ },
+  { methods: ['GET'], pattern: new RegExp(`^/api/root/assets/${ASSET_KEY}$`) },
 ];
 
 export function isLobbyRouteAllowed(method: string, path: string): boolean {
