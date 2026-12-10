@@ -77,6 +77,37 @@ describe('isLobbyRouteAllowed', () => {
     ['POST', '/api/root/assets'],
     ['GET', '/api/root/assets'],
     ['HEAD', '/api/root/assets/images/projects/demo.png'],
+    // A 唯讀索引
+    ['GET', '/api/concepts/entity-index'],
+    ['GET', '/api/echoes/entity-index'],
+    ['GET', '/api/visuals/entity-index'],
+    ['GET', '/api/echoes/song'],
+    ['GET', '/api/echoes/entity-song'],
+    ['GET', '/api/visuals/gallery'],
+    ['GET', '/api/visuals/entity-gallery'],
+    ['GET', '/api/interlink/keys'],
+    ['GET', '/api/interlink/usage'],
+    ['GET', '/api/interlink/anchors'],
+    ['GET', '/api/interlink/anchors-summary'],
+    ['GET', '/api/flags'],
+    ['GET', '/api/flags/audit'],
+    ['GET', '/api/settings'],
+    ['GET', '/api/homepage'],
+    // B 結構設定寫入
+    ['POST', '/api/flags'],
+    ['PUT', '/api/flags/uep%3Aall-zone'],
+    ['DELETE', '/api/flags/tea-party'],
+    ['POST', '/api/flags/tea-party/rename'],
+    ['PUT', '/api/interlink/keys/entity/ether'],
+    ['PUT', '/api/interlink/keys/story/arc-1'],
+    ['PUT', '/api/settings'],
+    ['PUT', '/api/homepage/history'],
+    // C 資產刪除與改名
+    ['DELETE', '/api/assets/images/a.png'],
+    ['DELETE', '/api/assets/batch'],
+    ['POST', '/api/assets/rename'],
+    ['DELETE', '/api/root/assets/batch'],
+    ['DELETE', '/api/root/assets/images/a.png'],
   ])('允許 %s %s', (method, path) => {
     expect(isLobbyRouteAllowed(method, path)).toBe(true);
   });
@@ -87,27 +118,32 @@ describe('isLobbyRouteAllowed', () => {
     ['DELETE', '/api/root/cards/now-playing'],
     ['PUT', '/api/root/updates/a/b'],
     ['PUT', '/api/root/updates/'],
-    ['DELETE', '/api/root/assets/batch'],
-    ['DELETE', '/api/root/assets/images/a.png'],
     ['GET', '/api/root/assets/deleted'],
     ['POST', '/api/root/assets/deleted/purge'],
-    ['DELETE', '/api/assets/images/a.png'],
-    ['DELETE', '/api/assets/batch'],
-    ['POST', '/api/assets/rename'],
     ['GET', '/api/assets/deleted'],
+    ['DELETE', '/api/assets/deleted'],
+    ['POST', '/api/assets/deleted/purge'],
+    ['DELETE', '/api/root/assets/deleted'],
     ['POST', '/api/content/history/chapter-1'],
     ['DELETE', '/api/content/history'],
     ['PUT', '/api/content/history'],
     ['PUT', '/api/content/portal/x'],
     ['GET', '/api/content/recent'],
     ['GET', '/api/content/sync/status'],
-    ['PUT', '/api/homepage/history'],
-    ['POST', '/api/flags'],
+    ['PUT', '/api/homepage'],
+    ['PUT', '/api/flags/audit'],
+    ['DELETE', '/api/flags/audit'],
+    ['PUT', '/api/flags/a/b'],
+    ['POST', '/api/interlink/reindex'],
+    ['PUT', '/api/interlink/keys/other/x'],
+    ['GET', '/api/interlink/keys/public'],
+    ['DELETE', '/api/settings'],
     ['POST', '/api/content/purge'],
     ['POST', '/api/content/sync/import'],
     ['POST', '/api/test/reset'],
     ['GET', '/api/uep/admin/users'],
-    ['PUT', '/api/settings'],
+    ['PUT', '/api/uep/admin/users/1'],
+    ['POST', '/api/uep/admin/users/1/restore'],
     ['GET', '/api/auth/me'],
   ])('拒絕 %s %s', (method, path) => {
     expect(isLobbyRouteAllowed(method, path)).toBe(false);
@@ -162,16 +198,63 @@ describe('LOBBY_TOKEN 端到端', () => {
   it('白名單外的寫入回 403', async () => {
     const e = lobbyEnv();
     const cases: Request[] = [
-      req('/api/root/assets/images/x.png', { method: 'DELETE', token: LOBBY }),
-      req('/api/assets/batch', { method: 'DELETE', token: LOBBY }),
+      req('/api/assets/deleted/purge', { method: 'POST', token: LOBBY }),
+      req('/api/interlink/reindex', { method: 'POST', token: LOBBY }),
       req('/api/content/purge', { method: 'POST', token: LOBBY }),
       req('/api/test/reset', { method: 'POST', token: LOBBY }),
-      putJson('/api/settings', {}, LOBBY),
+      req('/api/uep/admin/users', { token: LOBBY }),
     ];
     for (const r of cases) {
       const res = await worker.fetch(r, e, ctx);
       expect(res.status, `${r.method} ${new URL(r.url).pathname}`).toBe(403);
     }
+  });
+
+  it('可讀取旗標、設定與實體索引', async () => {
+    const e = lobbyEnv();
+    for (const path of [
+      '/api/flags',
+      '/api/flags/audit',
+      '/api/settings',
+      '/api/concepts/entity-index',
+      '/api/interlink/keys',
+    ]) {
+      const res = await worker.fetch(req(path, { token: LOBBY }), e, ctx);
+      expect(res.status, path).toBe(200);
+    }
+  });
+
+  it('可新增並刪除旗標', async () => {
+    const e = lobbyEnv();
+    const created = await worker.fetch(
+      req('/api/flags', {
+        method: 'POST',
+        token: LOBBY,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: 'lobby-e2e-flag', label: '大廳測試旗標' }),
+      }),
+      e,
+      ctx
+    );
+    expect(created.ok).toBe(true);
+    const deleted = await worker.fetch(
+      req('/api/flags/lobby-e2e-flag', { method: 'DELETE', token: LOBBY }),
+      e,
+      ctx
+    );
+    expect(deleted.ok).toBe(true);
+  });
+
+  it('可刪除資產（不存在的 key 也回成功）', async () => {
+    const res = await worker.fetch(
+      req('/api/assets/images/lobby-e2e-missing.png', {
+        method: 'DELETE',
+        token: LOBBY,
+      }),
+      lobbyEnv(),
+      ctx
+    );
+    expect(res.ok).toBe(true);
   });
 
   it('可新增並讀回世界觀站頁面', async () => {

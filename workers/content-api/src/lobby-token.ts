@@ -30,13 +30,21 @@ const UEP_AREAS = '(?:history|echoes|visuals|concepts|storage)';
 /** 資產子路徑中屬於管理／同步操作的保留字，不當作檔案 key 放行 */
 const ASSET_KEY = '(?!(?:deleted|batch|rename)(?:/|$)).+';
 
+/** 旗標名稱（單一路徑段）；`audit` 是稽核端點，不當作旗標名 */
+const FLAG = '(?!audit$)[^/]+';
+
 /**
  * 白名單：主站內容與世界觀站各區塊頁面的讀取、新增／修改與軟刪除，
  * 加上兩站資產的列表、讀取與上傳。世界觀站的 PUT 也涵蓋同層排序
  * （`/:area/reorder`）。
  *
- * 刻意不含：資產刪除（R2 實體刪除，無法復原）與 rename、內容硬刪除
- * purge、首頁 zone、旗標／設定、同步／reset 與帳號相關路由。
+ * 為了把後台編輯器整套搬進大廳，另外開放三組：
+ * - A 唯讀索引：實體索引、歌曲／畫廊反查、interlink、旗標與設定的讀取、網站首頁
+ * - B 結構設定寫入：旗標（新增、修改、刪除、改名）、interlink 鍵說明、站台設定、網站首頁
+ * - C 資產刪除與改名（R2 實體刪除，無法復原）
+ *
+ * 仍然不含：內容硬刪除 purge、同步／reset、刪除紀錄、interlink 重建索引、
+ * 讀者帳號管理（`/api/uep/admin/*`）與測試路由。
  * 新增路由時同步補 `__tests__/lobby-token.test.ts`。
  */
 export const LOBBY_ROUTES: readonly LobbyRoute[] = [
@@ -73,11 +81,56 @@ export const LOBBY_ROUTES: readonly LobbyRoute[] = [
     methods: ['PATCH'],
     pattern: new RegExp(`^/api/content/${UEP_AREAS}/.+/metadata$`),
   },
-  // 資產：列表、上傳、讀取單檔（不含刪除與 rename）
+  // 資產：列表、上傳、讀取單檔（刪除與 rename 見下方 C 組）
   { methods: ['GET', 'POST'], pattern: /^\/api\/assets$/ },
   { methods: ['GET'], pattern: new RegExp(`^/api/assets/${ASSET_KEY}$`) },
   { methods: ['GET', 'POST'], pattern: /^\/api\/root\/assets$/ },
   { methods: ['GET'], pattern: new RegExp(`^/api/root/assets/${ASSET_KEY}$`) },
+
+  // ── A 唯讀索引（編輯器的實體綁定、@ 建議、回聲點與視覺線索選擇器、進度閘門）──
+  {
+    methods: ['GET'],
+    pattern: /^\/api\/(?:concepts|echoes|visuals)\/entity-index$/,
+  },
+  { methods: ['GET'], pattern: /^\/api\/echoes\/(?:song|entity-song)$/ },
+  {
+    methods: ['GET'],
+    pattern: /^\/api\/visuals\/(?:gallery|entity-gallery)$/,
+  },
+  {
+    methods: ['GET'],
+    pattern: /^\/api\/interlink\/(?:keys|usage|anchors|anchors-summary)$/,
+  },
+  { methods: ['GET'], pattern: /^\/api\/flags(?:\/audit)?$/ },
+  { methods: ['GET'], pattern: /^\/api\/settings$/ },
+  { methods: ['GET'], pattern: /^\/api\/homepage$/ },
+
+  // ── B 結構設定寫入 ──
+  { methods: ['POST'], pattern: /^\/api\/flags$/ },
+  {
+    methods: ['PUT', 'DELETE'],
+    pattern: new RegExp(`^/api/flags/${FLAG}$`),
+  },
+  {
+    methods: ['POST'],
+    pattern: new RegExp(`^/api/flags/${FLAG}/rename$`),
+  },
+  {
+    methods: ['PUT'],
+    pattern: /^\/api\/interlink\/keys\/(?:entity|story)\/.+$/,
+  },
+  { methods: ['PUT'], pattern: /^\/api\/settings$/ },
+  { methods: ['PUT'], pattern: new RegExp(`^/api/homepage/${KEY}$`) },
+
+  // ── C 資產刪除與改名（R2 實體刪除）──
+  { methods: ['DELETE'], pattern: /^\/api\/assets\/batch$/ },
+  { methods: ['POST'], pattern: /^\/api\/assets\/rename$/ },
+  { methods: ['DELETE'], pattern: new RegExp(`^/api/assets/${ASSET_KEY}$`) },
+  { methods: ['DELETE'], pattern: /^\/api\/root\/assets\/batch$/ },
+  {
+    methods: ['DELETE'],
+    pattern: new RegExp(`^/api/root/assets/${ASSET_KEY}$`),
+  },
 ];
 
 export function isLobbyRouteAllowed(method: string, path: string): boolean {
