@@ -102,6 +102,7 @@ import './StorageDialogueEditor.css';
 import './ChangelogEditorBody.css';
 import './ThoughtStream.css';
 import './RichEditor.css';
+import { adminHref, assetOrigin } from './editorHost';
 
 // === Color palettes ===
 const TEXT_COLORS = [
@@ -1491,7 +1492,7 @@ export default function RichEditor({
   };
 
   const toAssetSrc = (key: string) =>
-    `/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`;
+    `${assetOrigin()}/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`;
 
   const insertOrReplaceImage = (src: string) => {
     if (!editor) return;
@@ -2026,7 +2027,7 @@ export default function RichEditor({
             ☰
           </button>
         )}
-        <a href="/admin" className="ned-header-area">
+        <a href={adminHref('/admin')} className="ned-header-area">
           $ admin / {area}
         </a>
         {isEntryMode ? (

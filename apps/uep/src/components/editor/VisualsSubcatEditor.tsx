@@ -12,6 +12,7 @@ import {
   getToast,
   sameOrder,
 } from './editorHelpers';
+import { adminHref } from './editorHost';
 
 interface GalleryItem {
   id: string;
@@ -275,7 +276,7 @@ export default function VisualsSubcatEditor({
                 </span>
                 <div className="ned-subcat-song-info">
                   <a
-                    href={`/admin/edit/${gallery.id}`}
+                    href={adminHref(`/admin/edit/${gallery.id}`)}
                     className="ned-subcat-song-title"
                   >
                     {gallery.title || '(無標題)'}
@@ -309,7 +310,7 @@ export default function VisualsSubcatEditor({
                   ) : null}
                 </span>
                 <a
-                  href={`/admin/edit/${gallery.id}`}
+                  href={adminHref(`/admin/edit/${gallery.id}`)}
                   className="ned-subcat-song-edit"
                   style={{ color: accent }}
                   title="編輯畫廊"

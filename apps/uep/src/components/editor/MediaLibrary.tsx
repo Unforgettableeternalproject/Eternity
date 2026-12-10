@@ -4,6 +4,7 @@ import type { uepDialog as UepDialogType } from '../ui/UepDialog';
 import type { uepToast as UepToastType } from '../ui/UepToast';
 
 import './MediaLibrary.css';
+import { adminHref } from './editorHost';
 
 // ── 型別 ──
 
@@ -619,7 +620,7 @@ export default function MediaLibrary({ apiBase }: MediaLibraryProps) {
                       {detail.referencedBy.map((id) => (
                         <a
                           key={id}
-                          href={`/admin/edit/${id}`}
+                          href={adminHref(`/admin/edit/${id}`)}
                           className="ml-detail-ref-link"
                         >
                           {id}

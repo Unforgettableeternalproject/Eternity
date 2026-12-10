@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { ImageItem, SpriteAnimations } from './VisualsEditorBody';
-import { API_BASE, getToast } from './editorHelpers';
+import { getToast } from './editorHelpers';
+import { assetOrigin } from './editorHost';
 import { UploadSpinner } from './UploadSpinner';
 
 type Phase = 'select-method' | 'configure' | 'define-anims';
@@ -15,7 +16,7 @@ function naturalSort(a: string, b: string): number {
 }
 
 function buildAssetUrl(key: string): string {
-  return `${API_BASE}/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`;
+  return `${assetOrigin()}/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 async function uploadBlob(

@@ -10,8 +10,10 @@ import type { uepToast as UepToastType } from '../ui/UepToast';
 // Singleton fallback：island hydration 順序不保證，全域 manager 可能尚未掛載
 import { uepDialog as dialogSingleton } from '../ui/UepDialog';
 import { uepToast as toastSingleton } from '../ui/UepToast';
+import { assetOrigin } from './editorHost';
 // ── API Base ──────────────────────────────────────────────────
 
+/** 編輯器 API 請求的前綴：一律同源相對路徑 `/api/...`（非同源的宿主自行在 fetch 層轉送） */
 export const API_BASE = '';
 
 // ── Dialog / Toast（跨 React island 安全取法）─────────────────
@@ -139,9 +141,9 @@ export function beginRowDrag(e: ReactDragEvent<HTMLElement>, idx: number) {
 export function buildAssetUrl(key: string): string {
   if (key.startsWith('/api/assets/')) {
     const path = key.slice('/api/assets/'.length);
-    return `${API_BASE}/api/assets/${path.split('/').map(encodeURIComponent).join('/')}`;
+    return `${assetOrigin()}/api/assets/${path.split('/').map(encodeURIComponent).join('/')}`;
   }
-  return `${API_BASE}/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`;
+  return `${assetOrigin()}/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`;
 }
 
 /** 將裸 R2 key 轉為統一的 /api/assets/ 路徑 */
