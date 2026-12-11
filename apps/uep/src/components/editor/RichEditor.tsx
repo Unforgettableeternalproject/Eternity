@@ -45,7 +45,14 @@ import { collectEmbeds } from '../../embed';
 import EntityIndexPicker, { loadEmbeddableEntries } from './EntityIndexPicker';
 import { useDragAutoScroll } from './useDragAutoScroll';
 import { EntitySuggest } from './EntitySuggestExtension';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   getToast,
   getDialog,
@@ -102,7 +109,12 @@ import './StorageDialogueEditor.css';
 import './ChangelogEditorBody.css';
 import './ThoughtStream.css';
 import './RichEditor.css';
-import { adminHref, assetOrigin } from './editorHost';
+import { adminHref, assetOrigin, navigateAdmin } from './editorHost';
+
+// 版本紀錄面板只在開啟時才載入，不增加編輯器首載體積
+const VersionHistoryPanel = lazy(
+  () => import('./versions/VersionHistoryPanel')
+);
 
 // === Color palettes ===
 const TEXT_COLORS = [
@@ -337,6 +349,7 @@ export default function RichEditor({
   const [treeRefreshKey, setTreeRefreshKey] = useState(0);
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   // 編輯器中欄 scroll 容器：供 draggable atom 拖曳靠近上下緣自動捲動（#5）
@@ -2070,6 +2083,14 @@ export default function RichEditor({
                 </button>
               )}
               <span className="ned-shortcut-hint">Ctrl+S</span>
+              <button
+                type="button"
+                className={`ned-btn-ghost${versionsOpen ? ' is-active' : ''}`}
+                onClick={() => setVersionsOpen((v) => !v)}
+                title="版本紀錄"
+              >
+                History
+              </button>
               <a
                 href={
                   isEchoes
@@ -2100,6 +2121,25 @@ export default function RichEditor({
         <div className="ned-redacted-banner" role="alert">
           {REDACTED_STUB_ERROR}
         </div>
+      )}
+
+      {versionsOpen && !isEntryMode && (
+        <Suspense fallback={null}>
+          <VersionHistoryPanel
+            apiBase={apiBase}
+            area={area}
+            pageSlug={pageSlug}
+            pageId={currentPageId}
+            modeContext={{ area, zoneId, pageType, pageSlug }}
+            isDirty={isDirty}
+            onClose={() => setVersionsOpen(false)}
+            onRestored={() => {
+              // 已確認捨棄未存檔變更：略過 beforeunload 守衛後重新載入編輯頁
+              dirtyRef.current = false;
+              navigateAdmin(`/admin/edit/${area}/${pageSlug}`);
+            }}
+          />
+        </Suspense>
       )}
 
       {/* Toolbar */}
