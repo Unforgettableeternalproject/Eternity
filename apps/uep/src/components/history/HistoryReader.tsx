@@ -850,13 +850,15 @@ export default function HistoryReader() {
     sentinelRef: scanSentinelRef,
     rootRef: scrollRef,
     contentKey: articleHtml,
+    // 觀測者不記錄進度：掃描線整組停用（切回探索者時 enabled 翻轉會重建）
     enabled: Boolean(
       currentId &&
       currentPage &&
       articleHtml &&
       !contentLoading &&
       !contentError &&
-      !bookmarkGateOpen
+      !bookmarkGateOpen &&
+      progress.view !== 'observer'
     ),
     // echo spot 插播、visual clue 切圖 gate 與訖點共用同一條掃描線
     onMarkerPassed: (info) => {
