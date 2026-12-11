@@ -455,3 +455,128 @@ describe('VersionHistoryPanel', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe('VersionHistoryPanel Base 版本', () => {
+  function installBaseFetch() {
+    const calls: { url: string; init?: RequestInit }[] = [];
+    const mk = (
+      id: number,
+      name: string | null,
+      isBase: boolean,
+      isCurrent = false
+    ) => ({
+      id,
+      seq: id,
+      name,
+      isBase,
+      source: 'editor',
+      actor: '',
+      createdAt: '2026-11-0' + id + 'T00:00:00Z',
+      updatedAt: '2026-11-0' + id + 'T00:00:00Z',
+      sizeBytes: 1,
+      isCurrent,
+    });
+    globalThis.fetch = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        calls.push({ url, init });
+        const json = (status: number, body: unknown) => ({
+          ok: status < 300,
+          status,
+          json: async () => body,
+        });
+        if (url.startsWith('/api/page-versions?')) {
+          return json(200, {
+            ok: true,
+            data: {
+              versions: [
+                mk(1, 'Base', true),
+                mk(2, '二稿', false),
+                mk(3, null, false, true),
+              ],
+              drift: false,
+              counts: { unnamed: 1, named: 2 },
+              liveHash: 'h',
+            },
+          });
+        }
+        if (/^\/api\/page-versions\/\d+$/.test(url) && !init?.method) {
+          const id = Number(url.split('/').pop());
+          return json(200, {
+            ok: true,
+            data: {
+              ...mk(id, null, false),
+              snapshot: { title: 'T', content: [], metadata: {} },
+              assets: [],
+            },
+          });
+        }
+        if (init?.method === 'PATCH') return json(200, { ok: true, data: {} });
+        if (url.startsWith('/api/content/')) {
+          return json(200, {
+            data: { title: 'T', content: [], metadata: {} },
+          });
+        }
+        return json(404, { ok: false });
+      }
+    ) as unknown as typeof fetch;
+    return calls;
+  }
+
+  it('Base 顯示 BASE 標籤且不可取消命名；其他命名版本可設為 Base', async () => {
+    installBaseFetch();
+    render(<VersionHistoryPanel {...baseProps} />);
+    await screen.findByText('已命名（不會被淘汰）');
+    expect(screen.getAllByText('BASE')).toHaveLength(1);
+    expect(screen.getByText('Base 不可取消命名')).toBeInTheDocument();
+    // 取消命名只剩非 Base 的命名版本；設為 Base 出現在 #2 與未命名的 #3
+    expect(screen.getAllByText('取消命名')).toHaveLength(1);
+    expect(screen.getAllByText('設為 Base')).toHaveLength(2);
+  });
+
+  it('命名版本設為 Base：確認後送出 PATCH { base: true }', async () => {
+    const calls = installBaseFetch();
+    render(<VersionHistoryPanel {...baseProps} />);
+    await screen.findByText('已命名（不會被淘汰）');
+    fireEvent.click(screen.getAllByText('設為 Base')[0]);
+    await waitFor(() =>
+      expect(calls.some((c) => c.init?.method === 'PATCH')).toBe(true)
+    );
+    const patch = calls.find((c) => c.init?.method === 'PATCH')!;
+    expect(patch.url).toBe('/api/page-versions/2');
+    expect(JSON.parse(String(patch.init?.body))).toEqual({ base: true });
+  });
+
+  it('未命名版本設為 Base：先 prompt 名稱，一併送出 name', async () => {
+    const calls = installBaseFetch();
+    render(<VersionHistoryPanel {...baseProps} />);
+    await screen.findByText('已命名（不會被淘汰）');
+    fireEvent.click(screen.getAllByText('設為 Base')[1]);
+    await waitFor(() =>
+      expect(calls.some((c) => c.init?.method === 'PATCH')).toBe(true)
+    );
+    const patch = calls.find((c) => c.init?.method === 'PATCH')!;
+    expect(patch.url).toBe('/api/page-versions/3');
+    expect(JSON.parse(String(patch.init?.body))).toEqual({
+      base: true,
+      name: '名稱',
+    });
+  });
+
+  it('比較對象下拉有 Base 選項，選用後比較 Base 版本', async () => {
+    installBaseFetch();
+    render(<VersionHistoryPanel {...baseProps} />);
+    await screen.findByText('已命名（不會被淘汰）');
+    fireEvent.click((await screen.findAllByText('#3'))[0].closest('button')!);
+    const select = (await screen.findByLabelText(
+      '比較對象'
+    )) as HTMLSelectElement;
+    expect([...select.options].map((o) => [o.value, o.textContent])).toEqual([
+      ['live', '現況（伺服器）'],
+      ['base', 'Base（版本 #1・Base）'],
+      ['2', '版本 #2・二稿'],
+    ]);
+    fireEvent.change(select, { target: { value: 'base' } });
+    await screen.findByText(/比較：版本 #3 → Base（版本 #1）/);
+  });
+});

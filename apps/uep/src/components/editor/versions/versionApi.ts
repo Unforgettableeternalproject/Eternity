@@ -110,6 +110,7 @@ function classifyConflict(body: Envelope): RestoreErrorCode {
   const code = (body.code || '').toLowerCase();
   if (code === 'live_changed') return 'live_changed';
   if (code === 'page_deleted') return 'page_deleted';
+  if (code === 'base_locked') return 'base_locked';
   // upsertPage 的 key 唯一性衝突沿用 `conflict` 形狀（無 code）
   if (body.conflict) return 'key_conflict';
   const text = `${code} ${body.error || ''}`.toLowerCase();
@@ -133,6 +134,8 @@ function conflictMessage(
       return '頁面在你開啟版本紀錄後又被修改了。請重新整理版本列表，確認現況後再復原。';
     case 'page_deleted':
       return '這個頁面目前處於刪除狀態，無法復原版本。請先還原頁面。';
+    case 'base_locked':
+      return 'Base 版本不可取消命名。要取消的話，請先把其他命名版本設為 Base。';
     case 'key_conflict':
       return conflictWith
         ? `這個版本使用的識別 key 已被〈${conflictWith}〉佔用，無法復原。`
@@ -160,6 +163,7 @@ export function parseSummary(raw: Record<string, unknown>): VersionSummary {
     seq: asNumber(raw.seq),
     name: typeof name === 'string' && name ? name : null,
     note: typeof note === 'string' && note ? note : null,
+    isBase: raw.isBase === true,
     source: asString(raw.source),
     actor: asString(raw.actor),
     createdAt: asString(raw.createdAt ?? raw.created_at),
@@ -294,6 +298,14 @@ export async function renameVersion(
   });
   const data = (body.data ?? {}) as Record<string, unknown>;
   return { evicted: data.evicted === true };
+}
+
+/** 把命名版本設為該頁的 Base；未命名的版本須同時帶 name（會一併命名） */
+export async function setBaseVersion(id: number, name?: string): Promise<void> {
+  await request(`${BASE}/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify({ base: true, ...(name ? { name } : {}) }),
+  });
 }
 
 export interface RestoreResult {

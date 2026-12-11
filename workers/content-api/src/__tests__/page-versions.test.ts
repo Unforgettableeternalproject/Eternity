@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 
 import { collectAssetRefs } from '../assets';
 import worker from '../index';
+import baseMigrationSql from '../../migrations/0031_page_versions_base.sql?raw';
 import {
   applyAssetRemap,
   computePageContentHash,
@@ -63,13 +64,14 @@ const db = () => env.CONTENT_DB;
 async function versionRows(pageId: string) {
   const r = await db()
     .prepare(
-      'SELECT id, seq, name, source, actor, content_hash, title, asset_keys, updated_at FROM page_versions WHERE page_id = ? ORDER BY seq'
+      'SELECT id, seq, name, is_base, source, actor, content_hash, title, asset_keys, updated_at FROM page_versions WHERE page_id = ? ORDER BY seq'
     )
     .bind(pageId)
     .all<{
       id: number;
       seq: number;
       name: string | null;
+      is_base: number;
       source: string;
       actor: string;
       content_hash: string;
@@ -131,6 +133,42 @@ describe('建立版本與 hash 去重', () => {
       [1, 'baseline', '舊標題'],
       [2, 'sync', '新標題'],
     ]);
+    // 存檔掛鉤補種的 baseline 同樣是 Base
+    expect(rows[0]).toMatchObject({ name: 'Base', is_base: 1 });
+    expect(rows[1]).toMatchObject({ name: null, is_base: 0 });
+  });
+
+  it('新頁第一次存檔的 seq 1 就是 Base；之後的版本不是', async () => {
+    const first = await put('visuals', 'nb1', visualsBody('一'));
+    expect(first.json.version).toMatchObject({ seq: 1 });
+    await ageVersions('visuals/nb1');
+    await put('visuals', 'nb1', visualsBody('二'));
+    const rows = await versionRows('visuals/nb1');
+    expect(rows.map((r) => [r.seq, r.is_base, r.name])).toEqual([
+      [1, 1, 'Base'],
+      [2, 0, null],
+    ]);
+  });
+
+  it('尚無版本的頁面列表不標 drift', async () => {
+    await db()
+      .prepare(
+        `INSERT INTO pages (id, area, title, slug, content, metadata, status, page_type, created_at, updated_at)
+         VALUES ('visuals/untouched', 'visuals', '未動', 'untouched', '[]', '{}', 'local_only', 'gallery', 'x', 'x')`
+      )
+      .run();
+    const list = await call('/api/page-versions?page=visuals/untouched');
+    expect(list.json.data.drift).toBe(false);
+    // 第一次列出時自動以現況建立 baseline，且它就是 Base
+    expect(list.json.data.versions).toHaveLength(1);
+    expect(list.json.data.versions[0]).toMatchObject({
+      seq: 1,
+      source: 'baseline',
+      name: 'Base',
+      isBase: true,
+      isCurrent: true,
+    });
+    expect(list.json.data.counts).toEqual({ unnamed: 0, named: 1 });
   });
 
   it('hash 與 key 順序無關', async () => {
@@ -173,12 +211,16 @@ describe('建立版本與 hash 去重', () => {
 
 describe('合併窗口', () => {
   it('同人同來源 10 分鐘內就地覆寫，seq 不變', async () => {
+    // seq 1 是 Base（已命名，不參與合併）；之後的未命名版本才會合併
     await put('visuals', 'm1', visualsBody('v1'));
-    const second = await put('visuals', 'm1', visualsBody('v2'));
-    expect(second.json.version).toMatchObject({ seq: 1 });
+    await ageVersions('visuals/m1');
+    await put('visuals', 'm1', visualsBody('v2'));
+    const third = await put('visuals', 'm1', visualsBody('v3'));
+    expect(third.json.version).toMatchObject({ seq: 2 });
     const rows = await versionRows('visuals/m1');
-    expect(rows).toHaveLength(1);
-    expect(rows[0].title).toBe('v2');
+    expect(rows).toHaveLength(2);
+    expect(rows[0].title).toBe('v1');
+    expect(rows[1].title).toBe('v3');
   });
 
   it('跳出窗口、換人或換來源都新增版本', async () => {
@@ -214,13 +256,17 @@ describe('淘汰與命名', () => {
   }
 
   it('第 31 筆未命名版本淘汰最舊的一筆', async () => {
-    await saveMany('e1', VERSION_KEEP_UNNAMED);
-    expect(await versionRows('visuals/e1')).toHaveLength(VERSION_KEEP_UNNAMED);
-    await saveMany('e1', 1, VERSION_KEEP_UNNAMED);
+    // seq 1 是 Base（不計入 30 筆）；seq 2..31 為 30 筆未命名
+    await saveMany('e1', VERSION_KEEP_UNNAMED + 1);
+    expect(await versionRows('visuals/e1')).toHaveLength(
+      VERSION_KEEP_UNNAMED + 1
+    );
+    await saveMany('e1', 1, VERSION_KEEP_UNNAMED + 1);
     const rows = await versionRows('visuals/e1');
-    expect(rows).toHaveLength(VERSION_KEEP_UNNAMED);
-    expect(rows[0].seq).toBe(2);
-    expect(rows[rows.length - 1].seq).toBe(VERSION_KEEP_UNNAMED + 1);
+    expect(rows).toHaveLength(VERSION_KEEP_UNNAMED + 1);
+    expect(rows[0]).toMatchObject({ seq: 1, is_base: 1 });
+    expect(rows[1].seq).toBe(3);
+    expect(rows[rows.length - 1].seq).toBe(VERSION_KEEP_UNNAMED + 2);
   });
 
   it('命名版本置頂、不被淘汰也不計入 30 筆', async () => {
@@ -252,13 +298,15 @@ describe('淘汰與命名', () => {
   });
 
   it('取消命名後若比最近 30 筆都舊，立刻被淘汰', async () => {
-    const first = await put('visuals', 'e3', visualsBody('t0'));
+    await put('visuals', 'e3', visualsBody('t0'));
+    await ageVersions('visuals/e3');
+    const first = await put('visuals', 'e3', visualsBody('t1'));
     await ageVersions('visuals/e3');
     await call(`/api/page-versions/${first.json.version.id}`, {
       method: 'PATCH',
       body: { name: '舊里程碑' },
     });
-    await saveMany('e3', VERSION_KEEP_UNNAMED, 1);
+    await saveMany('e3', VERSION_KEEP_UNNAMED, 2);
 
     const res = await call(`/api/page-versions/${first.json.version.id}`, {
       method: 'PATCH',
@@ -266,9 +314,11 @@ describe('淘汰與命名', () => {
     });
     expect(res.status).toBe(200);
     expect(res.json.data.evicted).toBe(true);
-    expect((await versionRows('visuals/e3')).some((r) => r.seq === 1)).toBe(
-      false
-    );
+    expect(
+      (await versionRows('visuals/e3')).some(
+        (r) => r.id === first.json.version.id
+      )
+    ).toBe(false);
   });
 
   it('命名上限 50：第 51 個命名回 409，PATCH 與 POST 皆然', async () => {
@@ -286,8 +336,11 @@ describe('淘汰與命名', () => {
     }
     await db().batch(stmts);
 
+    // seq 1 是 Base；再存一版得到未命名的 seq 2 當作命名對象
+    await ageVersions('visuals/cap');
+    await put('visuals', 'cap', visualsBody('next'));
     const current = (await versionRows('visuals/cap')).find(
-      (r) => r.seq === 1
+      (r) => r.name === null
     )!;
     const patch = await call(`/api/page-versions/${current.id}`, {
       method: 'PATCH',
@@ -366,7 +419,9 @@ describe('POST /api/page-versions（為現況建立／命名）', () => {
 
     const after = await call('/api/page-versions?page=visuals/p2');
     expect(after.json.data.drift).toBe(false);
-    expect(after.json.data.versions[0]).toMatchObject({
+    expect(
+      after.json.data.versions.find((v: any) => v.name === '補版本')
+    ).toMatchObject({
       name: '補版本',
       isCurrent: true,
     });
@@ -779,6 +834,16 @@ describe('各寫入點掛鉤', () => {
     expect((await versionRows('history/imp-new')).map((r) => r.source)).toEqual(
       ['sync']
     );
+    // 既有頁的 baseline 與 sync 新增頁的第一版都是 Base
+    expect(
+      (await versionRows('history/imp-old')).map((r) => [r.is_base, r.name])
+    ).toEqual([
+      [1, 'Base'],
+      [0, null],
+    ]);
+    expect(
+      (await versionRows('history/imp-new')).map((r) => [r.is_base, r.name])
+    ).toEqual([[1, 'Base']]);
   });
 
   it('旗標改名對受影響頁面留 flag-rename 版本', async () => {
@@ -1256,4 +1321,250 @@ describe('asset 擷取邊界與 rename 後無 drift', () => {
       expect(list.json.data.drift).toBe(false);
     }
   );
+});
+
+describe('Base 版本', () => {
+  async function seedLegacy(slug: string) {
+    await db()
+      .prepare(
+        `INSERT INTO pages (id, area, title, slug, content, metadata, status, page_type, created_at, updated_at)
+         VALUES (?, 'visuals', '舊標題', ?, '[]', '{}', 'local_only', 'gallery', 'x', 'x')`
+      )
+      .bind(`visuals/${slug}`, slug)
+      .run();
+  }
+  const patch = (id: number, body: unknown) =>
+    call(`/api/page-versions/${id}`, { method: 'PATCH', body });
+
+  /** 建出 baseline(Base) + 兩個命名版本 + 一個未命名版本，回傳各版本 id */
+  async function setup(slug: string) {
+    await seedLegacy(slug);
+    const pid = `visuals/${slug}`;
+    await put('visuals', slug, { title: 'v2' });
+    await ageVersions(pid);
+    await put('visuals', slug, { title: 'v3' });
+    await ageVersions(pid);
+    await put('visuals', slug, { title: 'v4' });
+    const rows = await versionRows(pid);
+    const byTitle = (t: string) => rows.find((r) => r.title === t)!;
+    await patch(byTitle('v2').id, { name: '二' });
+    await patch(byTitle('v3').id, { name: '三' });
+    return {
+      pid,
+      base: byTitle('舊標題'),
+      two: byTitle('v2'),
+      three: byTitle('v3'),
+      plain: byTitle('v4'),
+    };
+  }
+
+  it('Base 在列表置頂、帶 isBase、計入命名數', async () => {
+    const t = await setup('b1');
+    const list = await call(`/api/page-versions?page=${t.pid}`);
+    const versions = list.json.data.versions;
+    expect(versions[0]).toMatchObject({ id: t.base.id, isBase: true });
+    expect(versions.filter((v: any) => v.isBase)).toHaveLength(1);
+    expect(list.json.data.counts).toEqual({ unnamed: 1, named: 3 });
+  });
+
+  it('每頁恰好一個 Base：資料庫唯一索引擋下第二個', async () => {
+    const t = await setup('b2');
+    await expect(
+      db()
+        .prepare('UPDATE page_versions SET is_base = 1 WHERE id = ?')
+        .bind(t.two.id)
+        .run()
+    ).rejects.toThrow();
+  });
+
+  it('把命名版本設為 Base：原 Base 卸除身分但保留命名', async () => {
+    const t = await setup('b3');
+    const res = await patch(t.two.id, { base: true });
+    expect(res.status).toBe(200);
+    expect(res.json.data).toMatchObject({ isBase: true, name: '二' });
+
+    const rows = await versionRows(t.pid);
+    expect(rows.filter((r) => r.is_base === 1).map((r) => r.id)).toEqual([
+      t.two.id,
+    ]);
+    expect(rows.find((r) => r.id === t.base.id)).toMatchObject({
+      is_base: 0,
+      name: 'Base',
+    });
+    const list = await call(`/api/page-versions?page=${t.pid}`);
+    expect(list.json.data.versions[0].id).toBe(t.two.id);
+    expect(list.json.data.counts.named).toBe(3);
+  });
+
+  it('設為 Base 重複執行為冪等', async () => {
+    const t = await setup('b4');
+    expect((await patch(t.base.id, { base: true })).status).toBe(200);
+    const rows = await versionRows(t.pid);
+    expect(rows.filter((r) => r.is_base === 1)).toHaveLength(1);
+  });
+
+  it('未命名版本設為 Base 須帶名稱；帶名稱則一併命名', async () => {
+    const t = await setup('b5');
+    const noName = await patch(t.plain.id, { base: true });
+    expect(noName.status).toBe(400);
+    expect(noName.json.code).toBe('name_required');
+    expect(
+      (await versionRows(t.pid)).find((r) => r.id === t.plain.id)
+    ).toMatchObject({ is_base: 0, name: null });
+
+    const ok = await patch(t.plain.id, { base: true, name: '新基準' });
+    expect(ok.status).toBe(200);
+    expect(
+      (await versionRows(t.pid)).find((r) => r.id === t.plain.id)
+    ).toMatchObject({ is_base: 1, name: '新基準' });
+  });
+
+  it('未命名版本設為 Base 也受命名上限 50 限制', async () => {
+    const t = await setup('b6');
+    const stmts = [];
+    for (let i = 0; i < VERSION_MAX_NAMED; i++) {
+      stmts.push(
+        db()
+          .prepare(
+            `INSERT INTO page_versions (page_id, seq, content_hash, source, name, created_at, updated_at)
+             VALUES (?, ?, 'h', 'manual', ?, 'x', 'x')`
+          )
+          .bind(t.pid, 100 + i, `n${i}`)
+      );
+    }
+    await db().batch(stmts);
+    const res = await patch(t.plain.id, { base: true, name: '太多' });
+    expect(res.status).toBe(409);
+    // 失敗不改動既有 Base
+    expect((await versionRows(t.pid)).find((r) => r.is_base === 1)?.id).toBe(
+      t.base.id
+    );
+  });
+
+  it('Base 不可取消命名（409 base_locked），但可改名；換 Base 後即可取消', async () => {
+    const t = await setup('b7');
+    const locked = await patch(t.base.id, { name: null });
+    expect(locked.status).toBe(409);
+    expect(locked.json.code).toBe('base_locked');
+
+    const renamed = await patch(t.base.id, { name: '初始狀態' });
+    expect(renamed.status).toBe(200);
+    expect(renamed.json.data).toMatchObject({
+      name: '初始狀態',
+      isBase: true,
+    });
+
+    await patch(t.two.id, { base: true });
+    const unname = await patch(t.base.id, { name: null });
+    expect(unname.status).toBe(200);
+  });
+
+  it('base 只能設為 true，false 回 400', async () => {
+    const t = await setup('b8');
+    expect((await patch(t.base.id, { base: false })).status).toBe(400);
+  });
+
+  it('Base 不被淘汰：未命名版本超過 30 筆後 Base 仍在', async () => {
+    await seedLegacy('b9');
+    const pid = 'visuals/b9';
+    for (let i = 0; i < VERSION_KEEP_UNNAMED + 5; i++) {
+      await put('visuals', 'b9', visualsBody(`t${i}`));
+      await ageVersions(pid);
+    }
+    const rows = await versionRows(pid);
+    expect(rows.filter((r) => r.name === null)).toHaveLength(
+      VERSION_KEEP_UNNAMED
+    );
+    expect(rows.find((r) => r.seq === 1)).toMatchObject({
+      is_base: 1,
+      name: 'Base',
+    });
+  });
+
+  it('Base 不被合併窗口覆寫', async () => {
+    await seedLegacy('b10');
+    // 不 age：baseline 剛建立，仍在合併窗口內
+    await put('visuals', 'b10', { title: '改過' });
+    const rows = await versionRows('visuals/b10');
+    expect(rows.map((r) => [r.seq, r.title])).toEqual([
+      [1, '舊標題'],
+      [2, '改過'],
+    ]);
+  });
+
+  it('授權沿用：大廳權杖可設 UEP 區塊頁面的 Base，無 token 回 401', async () => {
+    const t = await setup('b11');
+    const allowed = await call(`/api/page-versions/${t.two.id}`, {
+      method: 'PATCH',
+      token: LOBBY,
+      body: { base: true },
+    });
+    expect(allowed.status).toBe(200);
+    const noAuth = await call(`/api/page-versions/${t.three.id}`, {
+      method: 'PATCH',
+      token: null,
+      body: { base: true },
+    });
+    expect(noAuth.status).toBe(401);
+  });
+
+  it('migration 0031 回填：每頁 seq 最小的版本成為 Base，已有名稱者保留', async () => {
+    const ins = (
+      pid: string,
+      seq: number,
+      source: string,
+      name: string | null
+    ) =>
+      db()
+        .prepare(
+          `INSERT INTO page_versions (page_id, seq, content_hash, source, name, created_at, updated_at)
+           VALUES (?, ?, 'h', ?, ?, 'x', 'x')`
+        )
+        .bind(pid, seq, source, name);
+    await db().batch([
+      // A：最早的版本未命名 → 命名 Base
+      ins('visuals/mA', 1, 'baseline', null),
+      ins('visuals/mA', 2, 'editor', null),
+      // B：最早的版本已有名稱 → 保留名稱
+      ins('visuals/mB', 1, 'baseline', '舊名'),
+      // C：最早的版本不是 baseline 來源 → 同樣成為 Base
+      ins('visuals/mC', 1, 'editor', null),
+      ins('visuals/mC', 2, 'sync', null),
+      // D：兩個 baseline → 只有 seq 最小的
+      ins('visuals/mD', 1, 'baseline', null),
+      ins('visuals/mD', 2, 'baseline', null),
+      // E：已有 Base 的頁面不被改動
+      ins('visuals/mE', 1, 'editor', null),
+      ins('visuals/mE', 2, 'editor', 'x'),
+    ]);
+
+    const update = baseMigrationSql
+      .split(';')
+      .map((x: string) => x.trim())
+      .find((x) => /^UPDATE\b/im.test(x.replace(/^(--.*\n)+/gm, '').trim()))!;
+    expect(update).toBeTruthy();
+    await db().exec(update.replace(/\s*\n\s*/g, ' '));
+
+    const flags = async (pid: string) =>
+      (await versionRows(pid)).map((r) => [r.seq, r.is_base, r.name]);
+    expect(await flags('visuals/mA')).toEqual([
+      [1, 1, 'Base'],
+      [2, 0, null],
+    ]);
+    expect(await flags('visuals/mB')).toEqual([[1, 1, '舊名']]);
+    expect(await flags('visuals/mC')).toEqual([
+      [1, 1, 'Base'],
+      [2, 0, null],
+    ]);
+    expect(await flags('visuals/mD')).toEqual([
+      [1, 1, 'Base'],
+      [2, 0, null],
+    ]);
+
+    // 重跑不會產生第二個 Base（E 在第一次回填時也已有 Base）
+    await db().exec(update.replace(/\s*\n\s*/g, ' '));
+    expect(
+      (await versionRows('visuals/mA')).filter((r) => r.is_base === 1)
+    ).toHaveLength(1);
+  });
 });

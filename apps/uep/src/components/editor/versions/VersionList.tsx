@@ -14,6 +14,7 @@ interface Props {
   onSelect(id: number): void;
   onRename(v: VersionSummary): void;
   onUnname(v: VersionSummary): void;
+  onSetBase(v: VersionSummary): void;
 }
 
 export const SOURCE_LABELS: Record<VersionSource, string> = {
@@ -43,8 +44,11 @@ export function orderVersions(list: VersionSummary[]): {
   unnamed: VersionSummary[];
 } {
   const bySeqDesc = (a: VersionSummary, b: VersionSummary) => b.seq - a.seq;
+  // Base 永遠置頂，其餘命名版本依 seq 降冪
+  const baseFirst = (a: VersionSummary, b: VersionSummary) =>
+    Number(b.isBase) - Number(a.isBase) || bySeqDesc(a, b);
   return {
-    named: list.filter((v) => v.name).sort(bySeqDesc),
+    named: list.filter((v) => v.name).sort(baseFirst),
     unnamed: list.filter((v) => !v.name).sort(bySeqDesc),
   };
 }
@@ -58,6 +62,7 @@ export default function VersionList({
   onSelect,
   onRename,
   onUnname,
+  onSetBase,
 }: Props) {
   const { named, unnamed } = orderVersions(versions);
 
@@ -72,6 +77,11 @@ export default function VersionList({
         >
           <div className="vh-item-top">
             <strong>#{v.seq}</strong>
+            {v.isBase && (
+              <span className="vh-pill vh-pill--base" title="這一頁的基準版本">
+                BASE
+              </span>
+            )}
             {v.isCurrent && <span className="vh-pill">目前</span>}
             {(missingById[v.id] || v.hasMissingAssets) && (
               <span
@@ -105,14 +115,33 @@ export default function VersionList({
               >
                 改名
               </button>
-              <button
-                type="button"
-                className="vh-link"
-                disabled={busyId === v.id}
-                onClick={() => onUnname(v)}
-              >
-                取消命名
-              </button>
+              {v.isBase ? (
+                <span
+                  className="vh-link-note"
+                  title="要取消命名，請先把其他命名版本設為 Base"
+                >
+                  Base 不可取消命名
+                </span>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className="vh-link"
+                    disabled={busyId === v.id}
+                    onClick={() => onSetBase(v)}
+                  >
+                    設為 Base
+                  </button>
+                  <button
+                    type="button"
+                    className="vh-link"
+                    disabled={busyId === v.id}
+                    onClick={() => onUnname(v)}
+                  >
+                    取消命名
+                  </button>
+                </>
+              )}
             </>
           ) : (
             <button
@@ -122,6 +151,16 @@ export default function VersionList({
               onClick={() => onRename(v)}
             >
               命名
+            </button>
+          )}
+          {!v.name && (
+            <button
+              type="button"
+              className="vh-link"
+              disabled={busyId === v.id}
+              onClick={() => onSetBase(v)}
+            >
+              設為 Base
             </button>
           )}
         </div>

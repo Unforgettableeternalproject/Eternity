@@ -7,6 +7,7 @@ import {
   listVersions,
   renameVersion,
   restoreVersion,
+  setBaseVersion,
   VersionApiError,
 } from '../versionApi';
 
@@ -205,5 +206,44 @@ describe('命名與建立', () => {
       name: '第一版',
     });
     expect(created?.id).toBe(4);
+  });
+});
+
+describe('Base 版本', () => {
+  it('列表解析 isBase，缺省為 false', async () => {
+    mockFetch(200, {
+      ok: true,
+      data: {
+        versions: [
+          { id: 1, seq: 1, name: 'Base', isBase: true },
+          { id: 2, seq: 2, name: null },
+        ],
+        counts: { unnamed: 1, named: 1 },
+      },
+    });
+    const list = await listVersions('history/x');
+    expect(list.versions.map((v) => v.isBase)).toEqual([true, false]);
+  });
+
+  it('setBaseVersion 送出 base:true，未命名時帶 name', async () => {
+    const f = mockFetch(200, { ok: true, data: { id: 3, isBase: true } });
+    await setBaseVersion(3);
+    await setBaseVersion(4, '新基準');
+    const calls = f.mock.calls as unknown as [string, RequestInit][];
+    expect(calls[0][0]).toBe('/api/page-versions/3');
+    expect(calls[0][1].method).toBe('PATCH');
+    expect(JSON.parse(calls[0][1].body as string)).toEqual({ base: true });
+    expect(JSON.parse(calls[1][1].body as string)).toEqual({
+      base: true,
+      name: '新基準',
+    });
+  });
+
+  it('409 base_locked 轉成可讀訊息與分類', async () => {
+    mockFetch(409, { ok: false, code: 'base_locked', error: 'x' });
+    const err = await renameVersion(1, null).catch((e) => e);
+    expect(err).toBeInstanceOf(VersionApiError);
+    expect(err.code).toBe('base_locked');
+    expect(err.message).toContain('Base');
   });
 });
