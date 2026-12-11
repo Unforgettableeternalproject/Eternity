@@ -463,6 +463,21 @@ describe('fogAppliesTo（島端的迷霧適用判準，與 HistoryReader.fogAppl
     const index = buildTreeIndex(buildZoneTree());
     expect(fogAppliesTo('history/nope', index)).toBe(false);
   });
+
+  it('觀測者視角一律不適用（進度頁與帶 gate 的頁面都沒有迷霧）', () => {
+    const index = buildTreeIndex([
+      node('history/u', 'zone', {}, [
+        node('history/u/gated', 'section', { gate: { flags: ['x'] } }),
+      ]),
+    ]);
+    const zoneIndex = buildTreeIndex(buildZoneTree());
+    expect(fogAppliesTo('history/u/c1/a1', zoneIndex, 'observer')).toBe(false);
+    expect(fogAppliesTo('history/u/c1/a1/s1', zoneIndex, 'observer')).toBe(
+      false
+    );
+    expect(fogAppliesTo('history/u/gated', index, 'observer')).toBe(false);
+    expect(fogAppliesTo('history/u/gated', index, 'explorer')).toBe(true);
+  });
 });
 
 describe('collectCountSignalIds（chip 精準化：完成後會動到目錄數字的頁面）', () => {

@@ -42,7 +42,7 @@ import {
   resolveResumeMarkerIdx,
   computeContentRatio,
   computeElementRatio,
-  isEffectiveProgressPage,
+  isFogApplicable,
   isNonScrollable,
   isWithinFogReach,
   limitFogAdvance,
@@ -405,12 +405,12 @@ export default function HistoryReader() {
     if (!currentId) return false;
     const found = findNodeWithParent(tree, currentId);
     if (!found) return false;
-    const metadata = found.node.metadata ?? null;
-    if (isEffectiveProgressPage(metadata, found.parent?.metadata ?? null)) {
-      return true;
-    }
-    return metadata?.gate != null;
-  }, [currentId, tree]);
+    return isFogApplicable(
+      found.node.metadata ?? null,
+      found.parent?.metadata ?? null,
+      progress.view
+    );
+  }, [currentId, tree, progress.view]);
 
   /**
    * 迷霧線的推進取樣（S10-2）。

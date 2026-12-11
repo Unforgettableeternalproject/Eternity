@@ -17,7 +17,7 @@ import {
 } from '../../components/zone/contentVisibility';
 import {
   buildProgressTreeAdapter,
-  isEffectiveProgressPage,
+  isFogApplicable,
   isEffectivelyCompleted,
 } from '../../progress';
 import type { ProgressState, ProgressTreeAdapter } from '../../progress';
@@ -285,14 +285,20 @@ export function buildUnlockedChapterList(
  * 同一套判準（有效進度頁或本身有解鎖條件）。島用它決定「尚無 fogRatio
  * 紀錄」該解讀成「還沒開始讀（0%）」還是「本來就不追蹤（不顯示）」。
  */
-export function fogAppliesTo(pageId: string, index: HistoryTreeIndex): boolean {
+export function fogAppliesTo(
+  pageId: string,
+  index: HistoryTreeIndex,
+  view: ProgressState['view'] = 'explorer'
+): boolean {
   const node = index.nodesById.get(pageId);
   if (!node) return false;
   const ancestors = index.ancestorsById.get(pageId) || [];
   const parent = ancestors.length > 0 ? ancestors[ancestors.length - 1] : null;
-  const metadata = node.metadata ?? null;
-  if (isEffectiveProgressPage(metadata, parent?.metadata ?? null)) return true;
-  return metadata?.gate != null;
+  return isFogApplicable(
+    node.metadata ?? null,
+    parent?.metadata ?? null,
+    view
+  );
 }
 
 /** 頁面在 tree 內的可讀性（與 HistoryReader 的最後防線同語意） */

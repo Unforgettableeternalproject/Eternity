@@ -120,6 +120,20 @@ export function isEffectiveProgressPage(
   return isProgressPage(parentMetadata ?? null);
 }
 
+/**
+ * 這一頁適不適用 rush prevention 迷霧。觀測者是全知視角，沒有迷霧；
+ * 探索者則是「有效進度頁或本身有解鎖條件」。Reader 與島共用這一份判準。
+ */
+export function isFogApplicable(
+  metadata: Record<string, unknown> | null | undefined,
+  parentMetadata: Record<string, unknown> | null | undefined,
+  view: 'explorer' | 'observer'
+): boolean {
+  if (view === 'observer') return false;
+  if (isEffectiveProgressPage(metadata, parentMetadata)) return true;
+  return metadata?.gate != null;
+}
+
 /** buildProgressTreeAdapter 需要的節點形狀（content API tree 的子集） */
 export interface AdapterTreeNode extends ProgressTreeNode {
   id: string;

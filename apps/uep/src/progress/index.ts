@@ -60,6 +60,7 @@ export type { GateCondition } from './gating';
 export {
   collectProgressLeafIds,
   isEffectiveProgressPage,
+  isFogApplicable,
   buildProgressTreeAdapter,
 } from './tree';
 export type {
