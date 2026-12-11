@@ -31,7 +31,7 @@
 | 🌟 **Main Site** | [unforgettableeternalproject.com](https://unforgettableeternalproject.com)         | Portfolio, projects, updates, links — Quartz design |
 | 📚 **UEP Docs**  | [uep.unforgettableeternalproject.com](https://uep.unforgettableeternalproject.com) | World-building documentation with 5 themed zones    |
 
-> **Current Version: v1.1.0** — Editor version history (History pilot: diff, named versions, restore with asset relinking), shared image lightbox for reader pages, observer perspective no longer fogged or recorded, and Concepts delete safeguards. v1.0.0 was the first stable release. Epic 2 (progress system) complete: reader accounts, dual perspectives, scanline reading tracker, content gates, interactive embeds, five zone islands, and cross-zone interlinking.
+> **Current Version: v1.0.2** — Editor version history (History pilot: diff, named versions, restore with asset relinking), shared image lightbox for reader pages, observer perspective no longer fogged or recorded, and Concepts delete safeguards. v1.0.0 was the first stable release. Epic 2 (progress system) complete: reader accounts, dual perspectives, scanline reading tracker, content gates, interactive embeds, five zone islands, and cross-zone interlinking.
 
 ## Project Structure
 
