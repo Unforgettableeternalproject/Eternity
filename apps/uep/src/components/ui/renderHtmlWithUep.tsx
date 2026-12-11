@@ -4,6 +4,8 @@ import UepDialogue from './UepDialogue';
 import audioPlayerCss from './InlineAudioPlayer.css?inline';
 import { useDeferredStyle } from '../../islands/useDeferredStyle';
 import { getApiBase } from '../../lib/apiBase';
+import { EmbeddedMediaScope } from './EmbeddedMedia';
+import { PROTECTION_CHANGE_EVENT } from '../../scripts/content-protection';
 
 const API_BASE = getApiBase();
 
@@ -73,6 +75,35 @@ function InlineAudioPlayerSimple({
     };
   }, [src]);
 
+  // 內容保護失效（如觀測狀態變更）時暫停播放；只有自己因此暫停的才續播
+  const pausedByProtectionRef = useRef(false);
+  useEffect(() => {
+    const onChange = (e: Event) => {
+      const active = (e as CustomEvent<{ active?: boolean }>).detail?.active;
+      const a = audioRef.current;
+      if (!a) return;
+      if (active === true) {
+        if (!a.paused) {
+          a.pause();
+          cancelAnimationFrame(rafRef.current);
+          setIsPlaying(false);
+          pausedByProtectionRef.current = true;
+        }
+      } else if (active === false && pausedByProtectionRef.current) {
+        pausedByProtectionRef.current = false;
+        a.play()
+          .then(() => {
+            setIsPlaying(true);
+            cancelAnimationFrame(rafRef.current);
+            rafRef.current = requestAnimationFrame(updateProgressRef.current);
+          })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener(PROTECTION_CHANGE_EVENT, onChange);
+    return () => window.removeEventListener(PROTECTION_CHANGE_EVENT, onChange);
+  }, []);
+
   const updateProgress = useCallback(() => {
     const a = audioRef.current;
     if (!a) return;
@@ -86,9 +117,13 @@ function InlineAudioPlayerSimple({
     }
   }, []);
 
+  const updateProgressRef = useRef(updateProgress);
+  updateProgressRef.current = updateProgress;
+
   const handlePlay = () => {
     const a = audioRef.current;
     if (!a) return;
+    pausedByProtectionRef.current = false;
     if (isPlaying) {
       a.pause();
       cancelAnimationFrame(rafRef.current);
@@ -174,8 +209,21 @@ function InlineAudioPlayerSimple({
 export default function renderHtmlWithUep(
   html: string,
   keyPrefix: string | number = 0,
-  proseClass = 'sto-prose'
+  proseClass = 'sto-prose',
+  options: { media?: boolean } = {}
 ): React.ReactNode[] {
+  const withMedia = options.media !== false;
+  const prose = (key: string | number, inner: string) =>
+    withMedia ? (
+      <EmbeddedMediaScope key={key} className={proseClass} html={inner} />
+    ) : (
+      <div
+        key={key}
+        className={proseClass}
+        dangerouslySetInnerHTML={{ __html: inner }}
+      />
+    );
+
   const normalizedHtml = normalizeInlineAssetUrls(html);
 
   if (
@@ -183,13 +231,7 @@ export default function renderHtmlWithUep(
     (!normalizedHtml.includes('data-role="uep"') &&
       !normalizedHtml.includes('data-role="audio-player"'))
   ) {
-    return [
-      <div
-        key={keyPrefix}
-        className={proseClass}
-        dangerouslySetInnerHTML={{ __html: normalizedHtml }}
-      />,
-    ];
+    return [prose(keyPrefix, normalizedHtml)];
   }
 
   const parser = new DOMParser();
@@ -201,13 +243,7 @@ export default function renderHtmlWithUep(
   function flushBuf() {
     const trimmed = htmlBuf.trim();
     if (trimmed) {
-      nodes.push(
-        <div
-          key={`${keyPrefix}-h${idx}`}
-          className={proseClass}
-          dangerouslySetInnerHTML={{ __html: trimmed }}
-        />
-      );
+      nodes.push(prose(`${keyPrefix}-h${idx}`, trimmed));
       idx++;
     }
     htmlBuf = '';

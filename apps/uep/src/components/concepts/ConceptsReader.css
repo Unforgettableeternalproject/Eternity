@@ -1091,8 +1091,6 @@
   opacity: 0.55;
 }
 .conc-prose img {
-  max-width: 100%;
-  height: auto;
   margin: 24px auto;
   display: block;
 }
