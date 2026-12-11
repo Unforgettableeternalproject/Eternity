@@ -20,6 +20,7 @@ import {
   uploadAsset,
 } from './editorHelpers';
 import { EntityBindingsFields } from './EntityBindingPicker';
+import { confirmDeleteWithKeyUsage } from './entityKeyUsage';
 import EntityKeyField from './EntityKeyField';
 import GateConditionEditor from './GateConditionEditor';
 import MiniEditor from './MiniEditor';
@@ -353,6 +354,7 @@ export default function ConceptsEditorBody({
           onChange={(d) => update(d)}
           accent={accent}
           externalKeys={lookupExternalKeys}
+          pageId={pageId}
         />
       )}
       {stackStyle === 'browser' && (
@@ -361,6 +363,7 @@ export default function ConceptsEditorBody({
           onChange={(d) => update(d)}
           accent={accent}
           externalKeys={lookupExternalKeys}
+          pageId={pageId}
         />
       )}
       {stackStyle === 'chrono' && (
@@ -390,11 +393,13 @@ function DossierEditor({
   onChange,
   accent,
   externalKeys = NO_EXTERNAL_KEYS,
+  pageId,
 }: {
   data: DossierContent;
   onChange: (d: DossierContent) => void;
   accent: string;
   externalKeys?: ExternalKeyLookup;
+  pageId?: string;
 }) {
   const variants: DossierVariant[] =
     data.variants && data.variants.length > 0
@@ -470,10 +475,13 @@ function DossierEditor({
       (s, sc) => s + sc.groups.reduce((g, gr) => g + gr.entries.length, 0),
       0
     );
-    const ok = await getDialog().confirm(
-      `確定要刪除 variant「${v.label}」(${v.id})？\n此 variant 內有 ${count} 個條目，刪除後無法復原。`,
-      { title: '刪除 Variant', confirmText: '刪除', cancelText: '取消' }
-    );
+    const ok = await confirmDeleteWithKeyUsage({
+      message: `確定要刪除 variant「${v.label}」(${v.id})？\n此 variant 內有 ${count} 個條目，刪除後無法復原。`,
+      title: '刪除 Variant',
+      confirmText: '刪除',
+      keys: collectSubcatKeys(v.subcategories),
+      pageId,
+    });
     if (!ok) return;
     const next = variants.filter((_, i) => i !== idx);
     updateVariants(next);
@@ -533,9 +541,19 @@ function DossierEditor({
         onSubcatsChange={updateCurrentSubcats}
         accent={accent}
         externalKeys={externalKeys(currentVariant.id)}
+        pageId={pageId}
       />
     </>
   );
+}
+
+/** 收集分類底下所有條目的 entityKey（刪除前引用檢查用） */
+function collectSubcatKeys(subcats: DossierSubcat[]): string[] {
+  const keys: string[] = [];
+  for (const sc of subcats)
+    for (const g of sc.groups)
+      for (const e of g.entries) if (e.entityKey) keys.push(e.entityKey);
+  return keys;
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -582,12 +600,14 @@ function DossierVariantBody({
   onSubcatsChange,
   accent,
   externalKeys = EMPTY_KEYS,
+  pageId,
 }: {
   subcategories: DossierSubcat[];
   onSubcatsChange: (subcats: DossierSubcat[]) => void;
   accent: string;
   /** 同 stack 同 variant 的其他頁面已使用的 key */
   externalKeys?: Set<string>;
+  pageId?: string;
 }) {
   const [activeTab, setActiveTab] = useState(0);
   const [activeGroup, setActiveGroup] = useState(0);
@@ -620,8 +640,20 @@ function DossierVariantBody({
       { label: '新分類', groups: [{ label: '', entries: [] }] },
     ]);
   }
-  function removeSubcat(i: number) {
+  async function removeSubcat(i: number) {
+    const target = subcategories[i];
+    if (!target) return;
+    const entryCount = target.groups.reduce((s, g) => s + g.entries.length, 0);
+    const ok = await confirmDeleteWithKeyUsage({
+      message: `確定要刪除分類「${target.label || '未命名'}」嗎？\n將一併刪除 ${target.groups.length} 個群組、${entryCount} 個條目，此操作無法復原。`,
+      title: '刪除分類',
+      confirmText: '刪除',
+      keys: collectSubcatKeys([target]),
+      pageId,
+    });
+    if (!ok) return;
     updateSubcats(subcategories.filter((_, idx) => idx !== i));
+    setListVersion((v) => v + 1);
     if (activeTab >= subcategories.length - 1)
       setActiveTab(Math.max(0, subcategories.length - 2));
     setActiveEntry(null);
@@ -766,10 +798,13 @@ function DossierVariantBody({
   async function removeEntry(i: number) {
     if (!group) return;
     const target = group.entries[i];
-    const ok = await getDialog().confirm(
-      `確定要刪除條目「${target?.name || '(空條目)'}」嗎？此操作無法復原。`,
-      { title: '刪除條目', confirmText: '刪除', cancelText: '取消' }
-    );
+    const ok = await confirmDeleteWithKeyUsage({
+      message: `確定要刪除條目「${target?.name || '(空條目)'}」嗎？此操作無法復原。`,
+      title: '刪除條目',
+      confirmText: '刪除',
+      keys: target?.entityKey ? [target.entityKey] : [],
+      pageId,
+    });
     if (!ok) return;
     updateEntries(group.entries.filter((_, idx) => idx !== i));
     setListVersion((v) => v + 1);
@@ -1261,11 +1296,13 @@ function BrowserEditor({
   onChange,
   accent,
   externalKeys = NO_EXTERNAL_KEYS,
+  pageId,
 }: {
   data: BrowserContent;
   onChange: (d: BrowserContent) => void;
   accent: string;
   externalKeys?: ExternalKeyLookup;
+  pageId?: string;
 }) {
   // 左側：當前瀏覽路徑（分類層級）
   const [navPath, setNavPath] = useState<string[]>([]);
@@ -1342,10 +1379,14 @@ function BrowserEditor({
   }
   async function removeProfile(i: number) {
     const name = data.profiles[i]?.name || '(未命名)';
-    const ok = await getDialog().confirm(
-      `確定要刪除角色「${name}」嗎？此操作無法復原。`,
-      { title: '刪除角色', confirmText: '刪除', cancelText: '取消' }
-    );
+    const key = data.profiles[i]?.entityKey;
+    const ok = await confirmDeleteWithKeyUsage({
+      message: `確定要刪除角色「${name}」嗎？此操作無法復原。`,
+      title: '刪除角色',
+      confirmText: '刪除',
+      keys: key ? [key] : [],
+      pageId,
+    });
     if (!ok) return;
     updateProfiles(data.profiles.filter((_, idx) => idx !== i));
     setListVersion((v) => v + 1);
@@ -1400,7 +1441,14 @@ function BrowserEditor({
       { label: '新區段', content_html: '' },
     ]);
   }
-  function removeSection(i: number) {
+  async function removeSection(i: number) {
+    const target = profile?.sections?.[i];
+    if (!target) return;
+    const ok = await getDialog().confirm(
+      `確定要刪除區段「${target.label || '未命名'}」嗎？此操作無法復原。`,
+      { title: '刪除區段', confirmText: '刪除', cancelText: '取消' }
+    );
+    if (!ok) return;
     updateSections((profile?.sections || []).filter((_, idx) => idx !== i));
     setListVersion((v) => v + 1);
   }
@@ -3124,7 +3172,18 @@ function DiffEditor({
       { label: '新分類', sections: [{ label: '', entries: [] }] },
     ]);
   }
-  function removeSubcat(i: number) {
+  async function removeSubcat(i: number) {
+    const target = data.subcategories[i];
+    if (!target) return;
+    const entryCount = target.sections.reduce(
+      (s, sec) => s + sec.entries.length,
+      0
+    );
+    const ok = await getDialog().confirm(
+      `確定要刪除分類「${target.label || '未命名'}」嗎？\n將一併刪除 ${target.sections.length} 個區段、${entryCount} 個詞條，此操作無法復原。`,
+      { title: '刪除分類', confirmText: '刪除', cancelText: '取消' }
+    );
+    if (!ok) return;
     updateSubcats(data.subcategories.filter((_, idx) => idx !== i));
     if (activeTab >= data.subcategories.length - 1)
       setActiveTab(Math.max(0, data.subcategories.length - 2));
