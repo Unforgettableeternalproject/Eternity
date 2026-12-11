@@ -5,6 +5,22 @@
 .ned-body--versions > .ned-panel--inspector {
   display: none;
 }
+/* 比較檢視以明確位置佔用編輯欄；樹與編輯欄也必須釘在第 1 列，
+   否則自動排版會把編輯欄擠到新的一列，出現在畫面下方 */
+.ned-body--versions {
+  grid-template-rows: minmax(0, 1fr);
+}
+.ned-body--versions > .ned-panel--tree {
+  grid-column: 1;
+  grid-row: 1;
+}
+.ned-body--versions > .ned-editor {
+  grid-column: 2;
+  grid-row: 1;
+}
+.ned-body--no-tree.ned-body--versions > .ned-editor {
+  grid-column: 1;
+}
 .vh-side {
   grid-column: 3;
   grid-row: 1;
@@ -520,6 +536,9 @@
 
 /* ── 窄螢幕：ned-body 為單欄，列表與比較檢視各自蓋滿編輯區，不橫向捲動 ── */
 @media (max-width: 1024px) {
+  .ned-body--versions > .ned-editor {
+    grid-column: 1;
+  }
   .vh-side,
   .vh-view {
     position: absolute;
