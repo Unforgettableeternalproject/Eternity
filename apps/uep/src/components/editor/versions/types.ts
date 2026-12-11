@@ -34,6 +34,8 @@ export interface VersionSummary {
   seq: number;
   name: string | null;
   note: string | null;
+  /** 該頁的 Base 版本（每頁恰好一個；必為命名版本，不可取消命名） */
+  isBase: boolean;
   /** 未知值（後端新增來源）原樣顯示 */
   source: VersionSource | (string & {});
   actor: string;
@@ -114,5 +116,6 @@ export type RestoreErrorCode =
   | 'live_changed'
   | 'key_conflict'
   | 'page_deleted'
+  | 'base_locked'
   | 'conflict'
   | 'unknown';

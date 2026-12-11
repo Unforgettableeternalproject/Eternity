@@ -29,6 +29,8 @@ export const VERSION_MAX_NAMED = 50;
 export const VERSION_MERGE_WINDOW_MS = 10 * 60 * 1000;
 /** 版本名稱長度上限（去頭尾空白後） */
 export const VERSION_NAME_MAX = 60;
+/** 頁面第一個版本（Base）的預設名稱 */
+export const BASE_VERSION_NAME = 'Base';
 /** 版本備註長度上限 */
 export const VERSION_NOTE_MAX = 200;
 /** 單版素材檢查最多 head 的不重複 key 數 */
@@ -63,6 +65,8 @@ export interface VersionContext {
   noMerge?: boolean;
   /** 新增版本時直接命名（僅新增路徑使用） */
   name?: string;
+  /** 新增版本時直接設為 Base（僅 baseline 補種使用，須同時帶 name） */
+  isBase?: boolean;
 }
 
 export interface VersionRef {
@@ -184,9 +188,9 @@ const SNAPSHOT_COLUMNS =
 const INSERT_SQL = `INSERT INTO page_versions
   (page_id, seq, title, content, metadata, page_type, parent_id, depth,
    content_hash, asset_keys, size_bytes, source, actor, name, note,
-   created_at, updated_at)
+   created_at, updated_at, is_base)
   VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM page_versions WHERE page_id = ?),
-          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   RETURNING id, seq`;
 
 const TRIM_SQL = `DELETE FROM page_versions
@@ -221,7 +225,8 @@ function insertStatement(
       ctx.name ?? null,
       ctx.note ?? null,
       now,
-      now
+      now,
+      ctx.isBase ? 1 : 0
     );
 }
 
@@ -363,7 +368,11 @@ async function recordChunk(
     }
 
     insertAt.set(statements.length, row.id);
-    statements.push(insertStatement(db, row, hash, ctx, now));
+    // 頁面的第一個版本（任何來源）就是 Base
+    const insertCtx: VersionContext = prev
+      ? ctx
+      : { ...ctx, name: ctx.name ?? BASE_VERSION_NAME, isBase: true };
+    statements.push(insertStatement(db, row, hash, insertCtx, now));
     statements.push(db.prepare(TRIM_SQL).bind(row.id, row.id));
   }
 
@@ -413,7 +422,8 @@ export async function recordPageVersionsSafe(
 
 /**
  * 寫入「之前」呼叫：尚無任何版本的既有頁面，先把舊內容存成 seq=1
- * （source `baseline`），讓第一次存檔就有得比。頁面不存在或已有版本則略過。
+ * （source `baseline`，同時是該頁的 Base 版本），讓第一次存檔就有得比。
+ * 頁面不存在或已有版本則略過。
  */
 export async function seedBaselineVersions(
   db: D1Database,
@@ -443,7 +453,18 @@ export async function seedBaselineVersions(
         row.metadata
       );
       statements.push(
-        insertStatement(db, row, hash, { source: 'baseline', actor: '' }, now)
+        insertStatement(
+          db,
+          row,
+          hash,
+          {
+            source: 'baseline',
+            actor: '',
+            name: BASE_VERSION_NAME,
+            isBase: true,
+          },
+          now
+        )
       );
     }
     await db.batch(statements);
@@ -700,6 +721,7 @@ interface VersionRow {
   actor: string;
   name: string | null;
   note: string | null;
+  is_base: number;
   created_at: string;
   updated_at: string;
 }
@@ -710,6 +732,7 @@ function summarize(row: VersionRow) {
     seq: row.seq,
     name: row.name,
     note: row.note,
+    isBase: row.is_base === 1,
     source: row.source,
     actor: row.actor,
     sizeBytes: row.size_bytes,
@@ -846,16 +869,22 @@ async function listVersions(
     page.content,
     page.metadata
   );
-  const result = await db
-    .prepare(
-      `SELECT id, page_id, seq, content_hash, size_bytes, source, actor, name,
-              note, created_at, updated_at
-       FROM page_versions WHERE page_id = ?
-       ORDER BY (name IS NULL), seq DESC`
-    )
-    .bind(pageId)
-    .all<VersionRow>();
-  const rows = result.results || [];
+  const selectVersions = () =>
+    db
+      .prepare(
+        `SELECT id, page_id, seq, content_hash, size_bytes, source, actor, name,
+                note, is_base, created_at, updated_at
+         FROM page_versions WHERE page_id = ?
+         ORDER BY is_base DESC, (name IS NULL), seq DESC`
+      )
+      .bind(pageId)
+      .all<VersionRow>();
+  let rows = (await selectVersions()).results || [];
+  // 尚無任何版本的頁面：以現況建立 baseline（同時是 Base），讓第一次開啟就有可比對的基準
+  if (rows.length === 0 && page.deleted_at === null) {
+    await seedBaselineVersionsSafe(db, [pageId]);
+    rows = (await selectVersions()).results || [];
+  }
 
   const latest = rows.reduce<VersionRow | null>(
     (best, row) => (best === null || row.seq > best.seq ? row : best),
@@ -870,8 +899,8 @@ async function listVersions(
         pageId,
         deleted: page.deleted_at !== null,
         liveHash,
-        // 最新版本不等於現況：存在未被任何寫入點記錄的變更（或尚無版本）
-        drift: latest === null || latest.content_hash !== liveHash,
+        // 最新版本不等於現況：存在未被任何寫入點記錄的變更；尚無版本不算 drift
+        drift: latest !== null && latest.content_hash !== liveHash,
         counts: { unnamed: rows.length - named, named },
         versions: rows.map((row) => ({
           ...summarize(row),
@@ -1049,7 +1078,7 @@ async function patchVersion(
   request: Request,
   cors: Record<string, string>
 ): Promise<Response> {
-  let body: { name?: unknown; note?: unknown };
+  let body: { name?: unknown; note?: unknown; base?: unknown };
   try {
     body = (await request.json()) as typeof body;
   } catch {
@@ -1060,9 +1089,23 @@ async function patchVersion(
   }
   const hasName = 'name' in body;
   const hasNote = 'note' in body;
-  if (!hasName && !hasNote) {
-    return json({ ok: false, error: 'name 或 note 至少要帶一個' }, 400, cors);
+  const hasBase = 'base' in body;
+  if (!hasName && !hasNote && !hasBase) {
+    return json(
+      { ok: false, error: 'name、note 或 base 至少要帶一個' },
+      400,
+      cors
+    );
   }
+  // Base 只能「設定」不能直接取消：要換就把別的命名版本設為 Base
+  if (hasBase && body.base !== true) {
+    return json(
+      { ok: false, error: 'base 只能設為 true；要換 Base 請改設其他版本' },
+      400,
+      cors
+    );
+  }
+  const setBase = hasBase;
 
   let nextName: string | null = row.name;
   if (hasName) {
@@ -1098,16 +1141,53 @@ async function patchVersion(
     }
   }
 
+  if (row.is_base === 1 && nextName === null) {
+    return json(
+      {
+        ok: false,
+        code: 'base_locked',
+        error: 'Base 版本不可取消命名；請先把其他命名版本設為 Base',
+      },
+      409,
+      cors
+    );
+  }
+  if (setBase && nextName === null) {
+    return json(
+      {
+        ok: false,
+        code: 'name_required',
+        error: '未命名的版本設為 Base 時必須同時帶 name',
+      },
+      400,
+      cors
+    );
+  }
+
   if (row.name === null && nextName !== null) {
     if ((await countNamed(db, row.page_id)) >= VERSION_MAX_NAMED) {
       return json({ ok: false, error: NAMED_CAP_ERROR }, 409, cors);
     }
   }
 
-  await db
-    .prepare('UPDATE page_versions SET name = ?, note = ? WHERE id = ?')
-    .bind(nextName, nextNote, row.id)
-    .run();
+  const update = db
+    .prepare(
+      `UPDATE page_versions SET name = ?, note = ?${setBase ? ', is_base = 1' : ''} WHERE id = ?`
+    )
+    .bind(nextName, nextNote, row.id);
+  if (setBase && row.is_base !== 1) {
+    // 同一個 batch（交易）內先卸除舊 Base 再設定新的，唯一索引不會中途衝突
+    await db.batch([
+      db
+        .prepare(
+          'UPDATE page_versions SET is_base = 0 WHERE page_id = ? AND is_base = 1'
+        )
+        .bind(row.page_id),
+      update,
+    ]);
+  } else {
+    await update.run();
+  }
 
   // 取消命名回到未命名池，可能立刻因超出 30 筆而被淘汰
   let evicted = false;
@@ -1128,6 +1208,7 @@ async function patchVersion(
         seq: row.seq,
         name: nextName,
         note: nextNote,
+        isBase: setBase || row.is_base === 1,
         evicted,
       },
     },

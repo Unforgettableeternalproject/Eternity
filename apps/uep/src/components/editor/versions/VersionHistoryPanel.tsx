@@ -23,6 +23,7 @@ import {
   listVersions,
   renameVersion,
   restoreVersion,
+  setBaseVersion,
   VersionApiError,
 } from './versionApi';
 import { resolveVersionAdapter } from './versionAdapterRegistry';
@@ -84,7 +85,7 @@ export default function VersionHistoryPanel({
   const [live, setLive] = useState<PageSnapshot | null>(null);
   const [details, setDetails] = useState<Record<number, VersionDetail>>({});
   const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [compareTo, setCompareTo] = useState<'live' | number>('live');
+  const [compareTo, setCompareTo] = useState<'live' | 'base' | number>('live');
   const [detailError, setDetailError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -204,19 +205,30 @@ export default function VersionHistoryPanel({
   }, [selectedId]);
 
   const selected = selectedId !== null ? details[selectedId] : undefined;
-  const compareDetail =
-    typeof compareTo === 'number' ? details[compareTo] : undefined;
+  const baseVersion = list?.versions.find((v) => v.isBase) ?? null;
+  // 「Base」選項解析成 Base 版本的 id；之後與一般版本比較走同一條路
+  const compareId =
+    compareTo === 'base'
+      ? (baseVersion?.id ?? null)
+      : typeof compareTo === 'number'
+        ? compareTo
+        : null;
+  const compareDetail = compareId !== null ? details[compareId] : undefined;
 
   useEffect(() => {
-    if (typeof compareTo === 'number' && !details[compareTo]) {
-      void ensureDetail(compareTo);
+    if (compareId !== null && !details[compareId]) {
+      void ensureDetail(compareId);
     }
-  }, [compareTo, details, ensureDetail]);
+  }, [compareId, details, ensureDetail]);
 
   const base: PageSnapshot | null =
     compareTo === 'live' ? live : (compareDetail?.snapshot ?? null);
   const baseLabel =
-    compareTo === 'live' ? '現況' : `版本 #${compareDetail?.seq ?? compareTo}`;
+    compareTo === 'live'
+      ? '現況'
+      : compareTo === 'base'
+        ? `Base（版本 #${compareDetail?.seq ?? baseVersion?.seq ?? ''}）`
+        : `版本 #${compareDetail?.seq ?? compareTo}`;
 
   const missingById = useMemo(() => {
     const out: Record<number, boolean> = {};
@@ -289,6 +301,49 @@ export default function VersionHistoryPanel({
         const r = await renameVersion(v.id, null);
         if (r.evicted) getToast().info(`版本 #${v.seq} 已因超過上限被淘汰。`);
         await reloadList();
+      } catch (e) {
+        getToast().error(errMessage(e));
+      } finally {
+        if (mounted.current) setBusyId(null);
+      }
+    },
+    [list, reloadList]
+  );
+
+  const setBase = useCallback(
+    async (v: { id: number; seq: number; name: string | null }) => {
+      let nextName: string | undefined;
+      if (v.name) {
+        const ok = await dialog.confirm(
+          `把版本 #${v.seq}「${v.name}」設為 Base？目前的 Base 會保留為一般命名版本。`,
+          { title: '設為 Base', confirmText: '設為 Base', cancelText: '取消' }
+        );
+        if (!ok) return;
+      } else {
+        // 未命名的版本需先有名稱才能成為 Base
+        const input = await dialog.prompt(
+          `版本 #${v.seq} 尚未命名。設為 Base 需要名稱（1–60 字）；目前的 Base 會保留為一般命名版本。`,
+          { title: '設為 Base', defaultValue: '', confirmText: '設為 Base' }
+        );
+        if (input === null) return;
+        const trimmed = input.trim();
+        if (trimmed.length < 1 || trimmed.length > 60) {
+          getToast().error('名稱需為 1–60 字。');
+          return;
+        }
+        if (list && list.counts.named >= NAMED_VERSION_LIMIT) {
+          getToast().error(
+            `已命名版本達上限（${NAMED_VERSION_LIMIT}），請先取消命名舊版本。`
+          );
+          return;
+        }
+        nextName = trimmed;
+      }
+      setBusyId(v.id);
+      try {
+        await setBaseVersion(v.id, nextName);
+        await reloadList();
+        getToast().success(`版本 #${v.seq} 已設為 Base。`);
       } catch (e) {
         getToast().error(errMessage(e));
       } finally {
@@ -435,7 +490,7 @@ export default function VersionHistoryPanel({
             重新整理
           </button>
         </div>
-        {list?.drift && (
+        {list?.drift && list.versions.length > 0 && (
           <div className="vh-banner">
             目前內容與最新版本不一致（可能有旁路寫入）。可用「保存現況為命名版本」補上。
           </div>
@@ -458,6 +513,7 @@ export default function VersionHistoryPanel({
               onSelect={(id) => void select(id)}
               onRename={(v) => void name(v)}
               onUnname={(v) => void unname(v)}
+              onSetBase={(v) => void setBase(v)}
             />
           )}
         </div>
@@ -489,6 +545,7 @@ export default function VersionHistoryPanel({
                 <strong className="vh-view-title">
                   版本 #{selected.seq}
                   {selected.name ? `・${selected.name}` : ''}
+                  {selected.isBase ? '（Base）' : ''}
                 </strong>
                 <span className="vh-muted">
                   {formatTime(selected.createdAt)}
@@ -499,15 +556,21 @@ export default function VersionHistoryPanel({
                     value={String(compareTo)}
                     onChange={(e) =>
                       setCompareTo(
-                        e.target.value === 'live'
-                          ? 'live'
+                        e.target.value === 'live' || e.target.value === 'base'
+                          ? e.target.value
                           : Number(e.target.value)
                       )
                     }
                   >
                     <option value="live">現況（伺服器）</option>
+                    {baseVersion && baseVersion.id !== selected.id && (
+                      <option value="base">
+                        Base（版本 #{baseVersion.seq}
+                        {baseVersion.name ? `・${baseVersion.name}` : ''}）
+                      </option>
+                    )}
                     {list?.versions
-                      .filter((v) => v.id !== selected.id)
+                      .filter((v) => v.id !== selected.id && !v.isBase)
                       .sort((a, b) => b.seq - a.seq)
                       .map((v) => (
                         <option key={v.id} value={v.id}>

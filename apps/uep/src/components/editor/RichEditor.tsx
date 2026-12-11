@@ -350,6 +350,13 @@ export default function RichEditor({
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
+  // 進入頁面即確保有 baseline 版本（列表端點對無版本頁面會以現況建立）
+  useEffect(() => {
+    if (isEntryMode || loadedRedacted) return;
+    void import('./versions/versionApi')
+      .then(({ listVersions }) => listVersions(currentPageId))
+      .catch(() => {});
+  }, [currentPageId, isEntryMode, loadedRedacted]);
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   // 編輯器中欄 scroll 容器：供 draggable atom 拖曳靠近上下緣自動捲動（#5）

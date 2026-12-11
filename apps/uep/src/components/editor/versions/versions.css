@@ -150,6 +150,17 @@
   letter-spacing: 0.14em;
   color: var(--ned-accent);
 }
+.vh-pill--base {
+  background: color-mix(in srgb, var(--ned-accent) 18%, transparent);
+  font-weight: 600;
+}
+.vh-link-note {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.14em;
+  color: var(--ink-mute);
+  cursor: help;
+}
 .vh-warn-dot {
   width: 8px;
   height: 8px;
