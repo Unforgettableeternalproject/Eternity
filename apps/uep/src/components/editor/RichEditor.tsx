@@ -2123,25 +2123,6 @@ export default function RichEditor({
         </div>
       )}
 
-      {versionsOpen && !isEntryMode && (
-        <Suspense fallback={null}>
-          <VersionHistoryPanel
-            apiBase={apiBase}
-            area={area}
-            pageSlug={pageSlug}
-            pageId={currentPageId}
-            modeContext={{ area, zoneId, pageType, pageSlug }}
-            isDirty={isDirty}
-            onClose={() => setVersionsOpen(false)}
-            onRestored={() => {
-              // 已確認捨棄未存檔變更：略過 beforeunload 守衛後重新載入編輯頁
-              dirtyRef.current = false;
-              navigateAdmin(`/admin/edit/${area}/${pageSlug}`);
-            }}
-          />
-        </Suspense>
-      )}
-
       {/* Toolbar */}
       {/* Toolbar — 入口模式隱藏 */}
       {!isEntryMode && (
@@ -3046,7 +3027,9 @@ export default function RichEditor({
       )}
 
       {/* Body — 3 columns (or 2 in homepage mode) */}
-      <div className={`ned-body ${isPageType ? 'ned-body--no-tree' : ''}`}>
+      <div
+        className={`ned-body ${isPageType ? 'ned-body--no-tree' : ''}${versionsOpen && !isEntryMode ? ' ned-body--versions' : ''}`}
+      >
         {/* Left — Page Tree (hidden in homepage mode) */}
         {!isPageType && (
           <aside
@@ -3366,6 +3349,25 @@ export default function RichEditor({
               }
             />
           </aside>
+        )}
+        {/* 版本紀錄：右欄列表（遮住 Inspector）＋疊在編輯欄上的比較檢視 */}
+        {versionsOpen && !isEntryMode && (
+          <Suspense fallback={null}>
+            <VersionHistoryPanel
+              apiBase={apiBase}
+              area={area}
+              pageSlug={pageSlug}
+              pageId={currentPageId}
+              modeContext={{ area, zoneId, pageType, pageSlug }}
+              isDirty={isDirty}
+              onClose={() => setVersionsOpen(false)}
+              onRestored={() => {
+                // 已確認捨棄未存檔變更：略過 beforeunload 守衛後重新載入編輯頁
+                dirtyRef.current = false;
+                navigateAdmin(`/admin/edit/${area}/${pageSlug}`);
+              }}
+            />
+          </Suspense>
         )}
       </div>
       {/* Hidden file input for image upload */}

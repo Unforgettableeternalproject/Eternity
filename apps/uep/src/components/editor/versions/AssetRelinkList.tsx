@@ -111,22 +111,25 @@ function AssetPickerDialog({
   );
 
   return (
-    <div className="vh-modal-backdrop vh-modal-backdrop--top" onClick={onClose}>
+    <div
+      className="ned-modal-backdrop vh-modal-backdrop--top"
+      onClick={onClose}
+    >
       <div
-        className="vh-modal vh-picker"
+        className="ned-modal-card vh-modal vh-picker"
         role="dialog"
         aria-label={`選擇替代${TYPE_LABEL[type]}`}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="vh-modal-head">
-          <strong>選擇替代{TYPE_LABEL[type]}</strong>
+        <div className="ned-modal-header">
+          <h3 className="ned-modal-title">選擇替代{TYPE_LABEL[type]}</h3>
           <input
-            className="vh-input"
+            className="ned-media-picker-search"
             placeholder="篩選已載入的檔名…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
-          <button type="button" className="vh-link" onClick={onClose}>
+          <button type="button" className="ned-btn-ghost" onClick={onClose}>
             關閉
           </button>
         </div>
@@ -169,7 +172,7 @@ function AssetPickerDialog({
             <div className="vh-picker-more">
               <button
                 type="button"
-                className="vh-btn"
+                className="ned-btn-ghost"
                 disabled={loading}
                 onClick={() => load(page.cursor)}
               >
@@ -230,7 +233,7 @@ export default function AssetRelinkList({
                 ) : (
                   <button
                     type="button"
-                    className="vh-btn"
+                    className="ned-btn-ghost"
                     onClick={() => setPickingFor(g)}
                   >
                     選擇替代素材

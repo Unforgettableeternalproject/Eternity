@@ -103,6 +103,8 @@
 }
 
 .ned-btn-ghost {
+  box-sizing: border-box;
+  line-height: 1.4;
   padding: 7px 14px;
   border: 1px solid var(--hairline-strong);
   background: transparent;
@@ -123,6 +125,8 @@
 }
 
 .ned-btn-save {
+  box-sizing: border-box;
+  line-height: 1.4;
   padding: 7px 18px;
   border: 1px solid var(--ned-accent);
   background: transparent;

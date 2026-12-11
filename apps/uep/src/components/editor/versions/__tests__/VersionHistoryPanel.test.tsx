@@ -432,4 +432,26 @@ describe('VersionHistoryPanel', () => {
     expect(urls[0]).toContain('limit=100');
     expect(urls[1]).toContain('cursor=c1');
   });
+
+  it('不自動選版本；點選後出現比較檢視，返回編輯與 Esc 只收起檢視、不關面板', async () => {
+    installFetch({
+      restore: () => ({ status: 200, body: { ok: true, data: {} } }),
+      assets: [],
+    });
+    const onClose = vi.fn();
+    render(<VersionHistoryPanel {...baseProps} onClose={onClose} />);
+    await screen.findByText('已命名（不會被淘汰）');
+    expect(screen.queryByLabelText('版本比較')).toBeNull();
+    fireEvent.click((await screen.findAllByText('#1'))[0].closest('button')!);
+    await screen.findByText('比較：版本 #1 → 現況');
+    fireEvent.click(screen.getByText('← 返回編輯'));
+    expect(screen.queryByLabelText('版本比較')).toBeNull();
+    fireEvent.click((await screen.findAllByText('#1'))[0].closest('button')!);
+    await screen.findByText('比較：版本 #1 → 現況');
+    window.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })
+    );
+    await waitFor(() => expect(screen.queryByLabelText('版本比較')).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+  });
 });

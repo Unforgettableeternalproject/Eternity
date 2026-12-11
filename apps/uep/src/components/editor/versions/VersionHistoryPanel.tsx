@@ -1,7 +1,9 @@
 /**
- * 版本紀錄面板：右側抽屜（列表）＋中央唯讀比較區。
+ * 版本紀錄面板：編輯器版面右欄的版本列表（取代 Inspector 欄位），
+ * 點選版本後在編輯器欄位上疊出唯讀比較檢視。
  *
- * 以 sibling 掛在編輯器旁、不卸載編輯器，未存檔狀態因此保留。版本一律對照
+ * 本元件回傳 fragment，須直接掛在 `.ned-body` grid 內；編輯器與 Inspector
+ * 都不卸載（只被遮蓋／隱藏），未存檔狀態與捲動位置因此保留。版本一律對照
  * 伺服器上的現況，不含未存檔草稿；復原前若 dirty 先走 UepDialog 確認。
  */
 
@@ -13,7 +15,7 @@ import type { EditorModeContext } from '../editorModeRegistry';
 import { buildMissingMap, groupMissingAssets } from './assetStatus';
 import RestoreDialog from './RestoreDialog';
 import VersionCompareView from './VersionCompareView';
-import VersionList, { formatTime } from './VersionList';
+import VersionList, { formatTime, sourceLabel } from './VersionList';
 import {
   createVersion,
   fetchLiveSnapshot,
@@ -90,8 +92,10 @@ export default function VersionHistoryPanel({
     null
   );
   const [restoreError, setRestoreError] = useState<string | null>(null);
-  const [mobileDetail, setMobileDetail] = useState(false);
+  // 窄螢幕：選了版本後列表讓位給比較檢視，按「列表」再叫回
+  const [mobileList, setMobileList] = useState(false);
   const mounted = useRef(true);
+  const selectedIdRef = useRef<number | null>(null);
   // UepDialog（命名 prompt、確認框）開著時 Esc 屬於該對話框，面板不處理
   const dialogBusy = useRef(0);
   const dialog = useMemo(() => {
@@ -160,7 +164,9 @@ export default function VersionHistoryPanel({
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       if (restoreTarget || dialogBusy.current > 0) return;
-      onClose();
+      // 檢視版本中：先回到編輯；已在編輯狀態才關閉整個面板
+      if (selectedIdRef.current !== null) setSelectedId(null);
+      else onClose();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -187,19 +193,15 @@ export default function VersionHistoryPanel({
       setSelectedId(id);
       setDetailError(null);
       setCompareTo('live');
-      setMobileDetail(true);
+      setMobileList(false);
       await ensureDetail(id);
     },
     [ensureDetail]
   );
 
-  // 預設選中最新一筆
   useEffect(() => {
-    if (list && selectedId === null && list.versions.length > 0) {
-      const top = [...list.versions].sort((a, b) => b.seq - a.seq)[0];
-      void select(top.id);
-    }
-  }, [list, selectedId, select]);
+    selectedIdRef.current = selectedId;
+  }, [selectedId]);
 
   const selected = selectedId !== null ? details[selectedId] : undefined;
   const compareDetail =
@@ -403,116 +405,21 @@ export default function VersionHistoryPanel({
     : [];
 
   return (
-    <div className="vh-overlay" role="dialog" aria-label="版本紀錄">
-      <div className={`vh-center${mobileDetail ? ' is-mobile-active' : ''}`}>
-        <div className="vh-center-bar">
-          <button
-            type="button"
-            className="vh-link vh-mobile-back"
-            onClick={() => setMobileDetail(false)}
-          >
-            ← 列表
-          </button>
-          {selected ? (
-            <>
-              <strong>
-                版本 #{selected.seq}
-                {selected.name ? `・${selected.name}` : ''}
-              </strong>
-              <span className="vh-muted">{formatTime(selected.createdAt)}</span>
-              <label className="vh-compare-select">
-                比較對象
-                <select
-                  value={String(compareTo)}
-                  onChange={(e) =>
-                    setCompareTo(
-                      e.target.value === 'live'
-                        ? 'live'
-                        : Number(e.target.value)
-                    )
-                  }
-                >
-                  <option value="live">現況（伺服器）</option>
-                  {list?.versions
-                    .filter((v) => v.id !== selected.id)
-                    .sort((a, b) => b.seq - a.seq)
-                    .map((v) => (
-                      <option key={v.id} value={v.id}>
-                        版本 #{v.seq}
-                        {v.name ? `・${v.name}` : ''}
-                      </option>
-                    ))}
-                </select>
-              </label>
-              <button
-                type="button"
-                className="vh-btn vh-btn--primary"
-                disabled={
-                  restoring || selected.isCurrent || list?.deleted === true
-                }
-                title={
-                  list?.deleted
-                    ? '頁面處於刪除狀態，無法復原'
-                    : selected.isCurrent
-                      ? '這已是目前內容'
-                      : undefined
-                }
-                onClick={() => void startRestore(selected.id)}
-              >
-                復原此版本
-              </button>
-            </>
-          ) : (
-            <span className="vh-muted">選擇右側的版本以檢視</span>
-          )}
-        </div>
-        {isDirty && (
-          <div className="vh-banner">
-            編輯器有未存檔的變更；版本紀錄只對照伺服器上的現況，不含未存檔內容。
-          </div>
-        )}
-        {list?.deleted && (
-          <div className="vh-banner vh-banner--error">
-            這個頁面目前處於刪除狀態，可檢視版本但無法復原。
-          </div>
-        )}
-        {selected?.assetsTruncated && (
-          <div className="vh-banner">
-            此版本引用的素材太多，只檢查了一部分；未檢查的素材不會標示遺失。
-          </div>
-        )}
-        {restoreError && !restoreTarget && (
-          <div className="vh-banner vh-banner--error" role="alert">
-            {restoreError}
-          </div>
-        )}
-        <div className="vh-center-body">
-          {detailError && <div className="vh-error">{detailError}</div>}
-          {selected && (
-            <VersionCompareView
-              detail={selected}
-              base={base}
-              baseLabel={baseLabel}
-              adapter={adapter}
-            />
-          )}
-          {!selected && !detailError && selectedId !== null && (
-            <div className="vh-muted">載入版本內容…</div>
-          )}
-        </div>
-      </div>
-
-      <aside className="vh-drawer">
-        <div className="vh-drawer-head">
-          <strong>版本紀錄</strong>
-          <button type="button" className="vh-link" onClick={onClose}>
+    <>
+      <aside
+        className={`vh-side${selected && !mobileList ? ' is-covered' : ''}`}
+        aria-label="版本紀錄"
+      >
+        <div className="vh-side-head">
+          <span className="ned-inspector-title">history</span>
+          <button type="button" className="ned-btn-ghost" onClick={onClose}>
             關閉
           </button>
         </div>
-        <div className="vh-drawer-actions">
+        <div className="vh-side-actions">
           <button
             type="button"
-            className="vh-btn"
+            className="ned-btn-ghost"
             onClick={() => void saveCurrent()}
           >
             保存現況為命名版本
@@ -533,7 +440,7 @@ export default function VersionHistoryPanel({
             目前內容與最新版本不一致（可能有旁路寫入）。可用「保存現況為命名版本」補上。
           </div>
         )}
-        <div className="vh-drawer-body">
+        <div className="vh-side-body">
           {listError && <div className="vh-error">{listError}</div>}
           {!list && !listError && <div className="vh-muted">載入中…</div>}
           {list && list.versions.length === 0 && (
@@ -554,11 +461,134 @@ export default function VersionHistoryPanel({
             />
           )}
         </div>
-        <div className="vh-drawer-foot">
+        <div className="vh-side-foot">
           此環境的版本紀錄，不會同步到其他環境。每頁保留最近{' '}
           {UNNAMED_VERSION_LIMIT} 個未命名版本，已命名版本不會被淘汰。
         </div>
       </aside>
+
+      {selectedId !== null && (
+        <section className="vh-view" aria-label="版本比較">
+          <div className="vh-view-bar">
+            <button
+              type="button"
+              className="ned-btn-ghost vh-back"
+              onClick={() => setSelectedId(null)}
+            >
+              ← 返回編輯
+            </button>
+            <button
+              type="button"
+              className="ned-btn-ghost vh-mobile-list"
+              onClick={() => setMobileList(true)}
+            >
+              列表
+            </button>
+            {selected && (
+              <>
+                <strong className="vh-view-title">
+                  版本 #{selected.seq}
+                  {selected.name ? `・${selected.name}` : ''}
+                </strong>
+                <span className="vh-muted">
+                  {formatTime(selected.createdAt)}
+                </span>
+                <label className="vh-compare-select">
+                  比較對象
+                  <select
+                    value={String(compareTo)}
+                    onChange={(e) =>
+                      setCompareTo(
+                        e.target.value === 'live'
+                          ? 'live'
+                          : Number(e.target.value)
+                      )
+                    }
+                  >
+                    <option value="live">現況（伺服器）</option>
+                    {list?.versions
+                      .filter((v) => v.id !== selected.id)
+                      .sort((a, b) => b.seq - a.seq)
+                      .map((v) => (
+                        <option key={v.id} value={v.id}>
+                          版本 #{v.seq}
+                          {v.name ? `・${v.name}` : ''}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <span className="vh-view-spacer" />
+                <button
+                  type="button"
+                  className="ned-btn-ghost"
+                  disabled={busyId === selected.id}
+                  onClick={() => void name(selected)}
+                >
+                  {selected.name ? '改名' : '命名'}
+                </button>
+                <button
+                  type="button"
+                  className="ned-btn-save is-dirty"
+                  disabled={
+                    restoring || selected.isCurrent || list?.deleted === true
+                  }
+                  title={
+                    list?.deleted
+                      ? '頁面處於刪除狀態，無法復原'
+                      : selected.isCurrent
+                        ? '這已是目前內容'
+                        : undefined
+                  }
+                  onClick={() => void startRestore(selected.id)}
+                >
+                  復原此版本
+                </button>
+              </>
+            )}
+          </div>
+          {isDirty && (
+            <div className="vh-banner">
+              編輯器有未存檔的變更；版本紀錄只對照伺服器上的現況，不含未存檔內容。
+            </div>
+          )}
+          {list?.deleted && (
+            <div className="vh-banner vh-banner--error">
+              這個頁面目前處於刪除狀態，可檢視版本但無法復原。
+            </div>
+          )}
+          {selected?.assetsTruncated && (
+            <div className="vh-banner">
+              此版本引用的素材太多，只檢查了一部分；未檢查的素材不會標示遺失。
+            </div>
+          )}
+          {restoreError && !restoreTarget && (
+            <div className="vh-banner vh-banner--error" role="alert">
+              {restoreError}
+            </div>
+          )}
+          <div className="vh-view-scroll">
+            <div className="vh-paper">
+              <div className="ned-breadcrumb">
+                {selected
+                  ? `版本 #${selected.seq} · ${formatTime(selected.createdAt)} · ${sourceLabel(selected.source)}`
+                  : `版本 #${selectedId ?? ''}`}
+              </div>
+              {detailError && <div className="vh-error">{detailError}</div>}
+              {selected && (
+                <VersionCompareView
+                  detail={selected}
+                  base={base}
+                  baseLabel={baseLabel}
+                  adapter={adapter}
+                />
+              )}
+              {!selected && !detailError && (
+                <div className="vh-muted">載入版本內容…</div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
 
       {restoreTarget && (
         <RestoreDialog
@@ -573,6 +603,6 @@ export default function VersionHistoryPanel({
           onConfirm={(remap) => void runRestore(restoreTarget, remap)}
         />
       )}
-    </div>
+    </>
   );
 }
