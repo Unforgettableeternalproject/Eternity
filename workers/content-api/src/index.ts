@@ -77,6 +77,18 @@ import {
 } from './visuals-gallery';
 import { handleRootRoutes } from './root-routes';
 import { isLobbyToken, lobbyScopeGate } from './lobby-token';
+import {
+  assetKeyForms,
+  handlePageVersionRoutes,
+  purgeOrphanVersions,
+  recordPageVersionSafe,
+  recordPageVersionsSafe,
+  remapStoredJson,
+  rewriteVersionAssetKey,
+  seedBaselineVersionsSafe,
+  versionActorFromPayload,
+  type VersionContext,
+} from './page-versions';
 import { handleUepRoutes } from './uep-auth';
 import { purgeExpiredThrottleBuckets } from './uep-throttle';
 import { buildDiscordStats } from './widget-stats';
@@ -325,6 +337,17 @@ async function isAuthorized(request: Request, env: Env): Promise<boolean> {
   return (await requireJwt(request, env)) !== null;
 }
 
+/** 版本紀錄的操作者與來源；授權已由呼叫端的 isAuthorized 把關，這裡只取身分 */
+async function resolveVersionActor(
+  request: Request,
+  env: Env
+): Promise<{ actor: string; source: 'editor' | 'sync' }> {
+  const payload = await requireJwtOrApiToken(request, env);
+  return payload
+    ? versionActorFromPayload(payload)
+    : { actor: '', source: 'editor' };
+}
+
 async function clearR2Bucket(bucket: R2Bucket): Promise<number> {
   let cursor: string | undefined;
   let cleared = 0;
@@ -429,7 +452,8 @@ async function patchPageMetadata(
   slug: string,
   request: Request,
   db: D1Database,
-  cors: Record<string, string>
+  cors: Record<string, string>,
+  versionActor: string
 ): Promise<Response> {
   const id = `${area}/${slug}`;
 
@@ -504,10 +528,15 @@ async function patchPageMetadata(
   // updated_at 一定要跟著動：sync 靠它比對方向，不動的話這筆變更
   // 永遠不會被推到另一端。status 比照既有 metadata-only PUT 慣例不動。
   const now = new Date().toISOString();
+  await seedBaselineVersionsSafe(db, [id]);
   await db
     .prepare('UPDATE pages SET metadata = ?, updated_at = ? WHERE id = ?')
     .bind(JSON.stringify(metadata), now, id)
     .run();
+  await recordPageVersionsSafe(db, [id], {
+    source: 'patch',
+    actor: versionActor,
+  });
 
   return jsonResponse(
     { ok: true, data: { id, metadata, updatedAt: now } },
@@ -522,7 +551,11 @@ async function upsertPage(
   slug: string,
   body: UpsertPageRequest,
   db: D1Database,
-  cors: Record<string, string>
+  cors: Record<string, string>,
+  versionOpts: Pick<VersionContext, 'source' | 'actor' | 'note'> = {
+    source: 'editor',
+    actor: '',
+  }
 ): Promise<Response> {
   const id = `${area}/${slug}`;
   const now = body.updatedAt || new Date().toISOString();
@@ -639,6 +672,9 @@ async function upsertPage(
   const oldParentId = existing?.parent_id ?? undefined;
 
   if (existing) {
+    // 尚無版本的既有頁面：先把寫入前的內容存成 baseline，第一次存檔就有得比
+    await seedBaselineVersionsSafe(db, [id]);
+
     // 更新現有頁面
     const updates: string[] = [];
     const values: unknown[] = [];
@@ -774,6 +810,9 @@ async function upsertPage(
     await rebuildHistoryInterlinkIndex(db, id, body.content);
   }
 
+  // 版本紀錄：頁面本體已寫入，版本失敗只記錄、不讓存檔失敗
+  const version = await recordPageVersionSafe(db, id, versionOpts);
+
   // 回傳更新後的頁面
   const updated = await db
     .prepare('SELECT * FROM pages WHERE id = ?')
@@ -783,6 +822,7 @@ async function upsertPage(
     {
       ok: true,
       data: updated ? rowToPage(updated) : null,
+      version,
       // 只在真的有新增時才帶，避免每次存檔都多一個空陣列
       ...(autoRegisteredFlags.length > 0 ? { autoRegisteredFlags } : {}),
     },
@@ -990,7 +1030,8 @@ function mergeImportMetadata(
 async function importPages(
   body: { pages: ImportPageRequest[]; sourceCommit?: string },
   db: D1Database,
-  cors: Record<string, string>
+  cors: Record<string, string>,
+  versionActor: string
 ): Promise<Response> {
   const now = new Date().toISOString();
   const imported: string[] = [];
@@ -1221,6 +1262,9 @@ async function importPages(
     }
   }
 
+  // 覆寫既有頁之前，先為尚無版本的頁面存 baseline（覆寫正是最需要能回復的場景）
+  await seedBaselineVersionsSafe(db, updated);
+
   // 批次執行所有 INSERT 和 UPDATE
   const allStmts = [...insertStmts, ...updateStmts, ...hashOnlyStmts];
   if (allStmts.length > 0) {
@@ -1257,6 +1301,12 @@ async function importPages(
   if (historyWrites.length > 0) {
     await rebuildHistoryInterlinkIndexBatch(db, historyWrites);
   }
+
+  // 版本紀錄放在所有後置動作之後，與 upsertPage 順序一致（逐頁 hash 去重；失敗不影響匯入）
+  await recordPageVersionsSafe(db, [...imported, ...updated], {
+    source: 'sync',
+    actor: versionActor,
+  });
 
   // 記錄同步日誌
   await db
@@ -1342,6 +1392,13 @@ async function purgeDeletedPages(
     )
     .bind(cutoff)
     .run();
+
+  // 頁面都沒了，版本（含已命名）一併清掉；失敗不影響 purge 結果
+  try {
+    await purgeOrphanVersions(db);
+  } catch (error) {
+    console.error('[page-versions] purge 後清理版本失敗:', error);
+  }
 
   return jsonResponse(
     {
@@ -1751,55 +1808,43 @@ async function renameAsset(
     db.prepare('DELETE FROM deleted_assets WHERE key = ?').bind(newKey),
   ]);
 
-  // 4. 更新 D1 引用 — metadata（audioFile, coverImage）
-  const songRows = await db
-    .prepare("SELECT id, metadata FROM pages WHERE page_type = 'song'")
-    .all<{ id: string; metadata: string }>();
+  // 4. 更新 D1 引用 — content 與 metadata 以 JSON 結構改寫字串值：
+  // 裸 key 整串相等、或 `/api/assets/<key>` 帶結尾邊界才改（含 URL 編碼形狀），
+  // 不會誤改 `a.png.bak`、子資料夾同名檔或 metadata 的純文字描述。
+  // 與版本快照共用 applyAssetRemap，現況與版本才不會 drift。
+  const remap = { [oldKey]: newKey };
+  const forms = assetKeyForms(oldKey);
+  const likeParams = forms.map((_, i) => `?${i + 1}`);
+  const refRows = await db
+    .prepare(
+      `SELECT id, content, metadata FROM pages WHERE ${likeParams
+        .map((p) => `instr(content, ${p}) > 0 OR instr(metadata, ${p}) > 0`)
+        .join(' OR ')}`
+    )
+    .bind(...forms)
+    .all<{ id: string; content: string; metadata: string }>();
 
-  for (const row of songRows.results || []) {
-    try {
-      const meta = JSON.parse(row.metadata || '{}');
-      let changed = false;
-      if (meta.audioFile === oldKey) {
-        meta.audioFile = newKey;
-        changed = true;
-      }
-      if (meta.coverImage === oldKey) {
-        meta.coverImage = newKey;
-        changed = true;
-      }
-      if (changed) {
-        await db
-          .prepare(
-            "UPDATE pages SET metadata = ?, updated_at = datetime('now') WHERE id = ?"
-          )
-          .bind(JSON.stringify(meta), row.id)
-          .run();
-      }
-    } catch {
-      // 略過格式錯誤的 metadata
-    }
+  for (const row of refRows.results || []) {
+    const content = remapStoredJson(row.content ?? '', remap);
+    const metadata = remapStoredJson(row.metadata ?? '', remap);
+    if (content === row.content && metadata === row.metadata) continue;
+    await db
+      .prepare(
+        "UPDATE pages SET content = ?, metadata = ?, updated_at = datetime('now') WHERE id = ?"
+      )
+      .bind(content, metadata, row.id)
+      .run();
   }
 
-  // 5. 更新 D1 引用 — content HTML 中的 /api/assets/ URL
-  const contentRows = await db
-    .prepare('SELECT id, content FROM pages')
-    .all<{ id: string; content: string }>();
+  // 互聯索引（history_interlink_index／interlink_keys）只存錨點與 key，
+  // Echoes／Visuals／Concepts 索引皆由 pages 即時計算，沒有素材快取需要重建。
 
-  for (const row of contentRows.results || []) {
-    try {
-      const content = row.content || '[]';
-      if (!content.includes(oldKey)) continue;
-      const updated = content.split(oldKey).join(newKey);
-      await db
-        .prepare(
-          "UPDATE pages SET content = ?, updated_at = datetime('now') WHERE id = ?"
-        )
-        .bind(updated, row.id)
-        .run();
-    } catch {
-      // 略過格式錯誤的 content
-    }
+  // 5. 版本快照內的舊 key 一併改寫，否則 rename 後所有舊版都會誤報素材遺失；
+  // 此時 R2 與頁面都已改完，版本改寫失敗不回滾 rename
+  try {
+    await rewriteVersionAssetKey(db, oldKey, newKey);
+  } catch (error) {
+    console.error('[page-versions] rename 後改寫版本快照失敗:', error);
   }
 
   return jsonResponse({ ok: true, data: { key: newKey } }, 200, cors);
@@ -1881,6 +1926,16 @@ async function runScheduledMaintenance(env: Env): Promise<void> {
   const purged = purgeResult.meta?.changes ?? 0;
   if (purged > 0) {
     log.push(`清理 ${purged} 筆過期軟刪除`);
+  }
+
+  // ── 2b. 清理沒有對應頁面的版本紀錄 ──
+  try {
+    const orphanVersions = await purgeOrphanVersions(db);
+    if (orphanVersions > 0) {
+      log.push(`清理 ${orphanVersions} 筆孤兒版本`);
+    }
+  } catch (error) {
+    console.error('[cron] 清理孤兒版本失敗:', error);
   }
 
   // ── 3. 清理過期的 R2 資產刪除紀錄 ──
@@ -2091,6 +2146,17 @@ export default {
       return jsonResponse({ ok: true }, 200, cors);
     }
 
+    // ---- 頁面版本紀錄（自帶授權，與媒體庫路由同位置；公開讀取不存在） ----
+    const versionResponse = await handlePageVersionRoutes(
+      path,
+      request.method,
+      request,
+      env,
+      cors,
+      { upsertPage }
+    );
+    if (versionResponse) return versionResponse;
+
     // ---- 內容路由授權檢查 ----
     const isWriteMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
       request.method
@@ -2112,7 +2178,8 @@ export default {
         pages: ImportPageRequest[];
         sourceCommit?: string;
       };
-      return importPages(body, env.CONTENT_DB, cors);
+      const { actor } = await resolveVersionActor(request, env);
+      return importPages(body, env.CONTENT_DB, cors, actor);
     }
 
     if (path === '/api/content/sync/status' && request.method === 'GET') {
@@ -2738,9 +2805,20 @@ export default {
         }
 
         const dryRun = body.dryRun === true;
+        const renamedPageIds = plan.updates.map((update) => update.pageId);
+        if (!dryRun) {
+          await seedBaselineVersionsSafe(env.CONTENT_DB, renamedPageIds);
+        }
         const written = dryRun
           ? 0
           : await applyFlagRename(env.CONTENT_DB, plan, from, to);
+        if (!dryRun) {
+          const { actor } = await resolveVersionActor(request, env);
+          await recordPageVersionsSafe(env.CONTENT_DB, renamedPageIds, {
+            source: 'flag-rename',
+            actor,
+          });
+        }
 
         return jsonResponse(
           {
@@ -2972,12 +3050,14 @@ export default {
     );
     if (metadataPatchMatch && request.method === 'PATCH') {
       const [, patchArea, patchSlug] = metadataPatchMatch;
+      const { actor } = await resolveVersionActor(request, env);
       return patchPageMetadata(
         patchArea,
         patchSlug,
         request,
         env.CONTENT_DB,
-        cors
+        cors,
+        actor
       );
     }
 
@@ -3029,7 +3109,8 @@ export default {
           );
         case 'PUT': {
           const body = (await request.json()) as UpsertPageRequest;
-          return upsertPage(area, slug, body, env.CONTENT_DB, cors);
+          const versionWho = await resolveVersionActor(request, env);
+          return upsertPage(area, slug, body, env.CONTENT_DB, cors, versionWho);
         }
         case 'DELETE':
           return deletePage(area, slug, env.CONTENT_DB, cors);

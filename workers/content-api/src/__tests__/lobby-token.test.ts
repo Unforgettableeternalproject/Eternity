@@ -77,6 +77,12 @@ describe('isLobbyRouteAllowed', () => {
     ['POST', '/api/root/assets'],
     ['GET', '/api/root/assets'],
     ['HEAD', '/api/root/assets/images/projects/demo.png'],
+    // 頁面版本紀錄
+    ['GET', '/api/page-versions'],
+    ['POST', '/api/page-versions'],
+    ['GET', '/api/page-versions/12'],
+    ['PATCH', '/api/page-versions/12'],
+    ['POST', '/api/page-versions/12/restore'],
     // A 唯讀索引
     ['GET', '/api/concepts/entity-index'],
     ['GET', '/api/echoes/entity-index'],
@@ -145,6 +151,14 @@ describe('isLobbyRouteAllowed', () => {
     ['PUT', '/api/uep/admin/users/1'],
     ['POST', '/api/uep/admin/users/1/restore'],
     ['GET', '/api/auth/me'],
+    // 頁面版本紀錄：沒有硬刪除單版、沒有整頁寫入式更新、id 必須是數字
+    ['DELETE', '/api/page-versions/12'],
+    ['PUT', '/api/page-versions/12'],
+    ['PATCH', '/api/page-versions'],
+    ['GET', '/api/page-versions/abc'],
+    ['GET', '/api/page-versions/12/restore'],
+    ['POST', '/api/page-versions/12'],
+    ['POST', '/api/page-versions/12/restore/x'],
   ])('拒絕 %s %s', (method, path) => {
     expect(isLobbyRouteAllowed(method, path)).toBe(false);
   });

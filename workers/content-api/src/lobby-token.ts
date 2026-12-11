@@ -87,6 +87,12 @@ export const LOBBY_ROUTES: readonly LobbyRoute[] = [
   { methods: ['GET', 'POST'], pattern: /^\/api\/root\/assets$/ },
   { methods: ['GET'], pattern: new RegExp(`^/api/root/assets/${ASSET_KEY}$`) },
 
+  // 頁面版本紀錄：以版本／頁面 id 定址，gate 看不到頁面 area，
+  // 區塊限制（UEP_AREAS）由 page-versions.ts 的 handler 再檢查
+  { methods: ['GET', 'POST'], pattern: /^\/api\/page-versions$/ },
+  { methods: ['GET', 'PATCH'], pattern: /^\/api\/page-versions\/\d+$/ },
+  { methods: ['POST'], pattern: /^\/api\/page-versions\/\d+\/restore$/ },
+
   // ── A 唯讀索引（編輯器的實體綁定、@ 建議、回聲點與視覺線索選擇器、進度閘門）──
   {
     methods: ['GET'],

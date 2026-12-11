@@ -188,6 +188,8 @@ export interface ApiResponse<T = unknown> {
   meta?: ProgressMeta;
   /** key 撞名被擋（409）時的指路資訊（S10-1） */
   conflict?: KeyConflictInfo;
+  /** 頁面存檔後對應的版本；版本寫入失敗時為 null（存檔仍成功） */
+  version?: { id: number; seq: number } | null;
 }
 
 /**
