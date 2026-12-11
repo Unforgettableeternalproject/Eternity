@@ -52,9 +52,7 @@ describe('VisualsMonoPlayer 內容保護連動', () => {
     const view = render(<VisualsMonoPlayer audioKey="a/b.mp3" />);
     const a = FakeAudio.last!;
     await act(async () => {
-      view.container
-        .querySelector<HTMLButtonElement>('button')!
-        .click();
+      view.container.querySelector<HTMLButtonElement>('button')!.click();
     });
     expect(a.paused).toBe(false);
     return { view, a };

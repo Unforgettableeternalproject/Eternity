@@ -294,11 +294,7 @@ export function fogAppliesTo(
   if (!node) return false;
   const ancestors = index.ancestorsById.get(pageId) || [];
   const parent = ancestors.length > 0 ? ancestors[ancestors.length - 1] : null;
-  return isFogApplicable(
-    node.metadata ?? null,
-    parent?.metadata ?? null,
-    view
-  );
+  return isFogApplicable(node.metadata ?? null, parent?.metadata ?? null, view);
 }
 
 /** 頁面在 tree 內的可讀性（與 HistoryReader 的最後防線同語意） */
