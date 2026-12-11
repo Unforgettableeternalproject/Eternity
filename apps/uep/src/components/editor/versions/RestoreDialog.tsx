@@ -34,15 +34,15 @@ export default function RestoreDialog({
   const hasRemap = Object.keys(remap).length > 0;
 
   return (
-    <div className="vh-modal-backdrop" onClick={busy ? undefined : onCancel}>
+    <div className="ned-modal-backdrop" onClick={busy ? undefined : onCancel}>
       <div
-        className="vh-modal"
+        className="ned-modal-card vh-modal"
         role="dialog"
         aria-label="復原版本"
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="vh-modal-head">
-          <strong>復原到版本 #{version.seq}？</strong>
+        <div className="ned-modal-header">
+          <h3 className="ned-modal-title">復原到版本 #{version.seq}？</h3>
         </div>
         <div className="vh-modal-body">
           <p>
@@ -66,7 +66,7 @@ export default function RestoreDialog({
         <div className="vh-modal-foot">
           <button
             type="button"
-            className="vh-btn"
+            className="ned-btn-ghost"
             disabled={busy}
             onClick={onCancel}
           >
@@ -74,7 +74,7 @@ export default function RestoreDialog({
           </button>
           <button
             type="button"
-            className="vh-btn"
+            className="ned-btn-ghost"
             disabled={busy}
             onClick={() => onConfirm({})}
           >
@@ -82,7 +82,7 @@ export default function RestoreDialog({
           </button>
           <button
             type="button"
-            className="vh-btn vh-btn--primary"
+            className="ned-btn-save is-dirty"
             disabled={busy || !hasRemap}
             onClick={() => onConfirm(remap)}
           >
