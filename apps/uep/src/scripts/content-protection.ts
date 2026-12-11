@@ -764,6 +764,32 @@ let suspendedSongId: string | null = null;
 /** 失焦遮蔽在場：此時遮罩等 focus 回來才退場，短遮罩不得把它改成自動退場 */
 let stickyActive = false;
 
+/** 失焦遮蔽升起／退場時派發在 window 上的事件名 */
+export const PROTECTION_CHANGE_EVENT = 'uep:protection-change';
+
+/** `active` 為 true 代表失焦遮蔽升起；PrintScreen 短遮罩不派發 */
+export interface ProtectionChangeDetail {
+  active: boolean;
+}
+
+declare global {
+  interface WindowEventMap {
+    [PROTECTION_CHANGE_EVENT]: CustomEvent<ProtectionChangeDetail>;
+  }
+}
+
+/**
+ * 通知各讀者端播放器（audioStore 以外的獨立 <audio>）暫停或續播。
+ * 只在失焦遮蔽的升起與退場各派發一次。
+ */
+function emitProtectionChange(active: boolean): void {
+  window.dispatchEvent(
+    new CustomEvent<ProtectionChangeDetail>(PROTECTION_CHANGE_EVENT, {
+      detail: { active },
+    })
+  );
+}
+
 /**
  * 失焦遮蔽出現：正在播放的音訊一併暫停，並記下曲目以便退場時續播。
  * PrintScreen 的短遮罩不走這裡——一閃而過的遮罩不值得打斷播放。
@@ -848,9 +874,12 @@ function showProtectionOverlaySticky(): void {
     overlayTimer = null;
   }
   markOverlayVisible(overlay);
+  const wasSticky = stickyActive;
   stickyActive = true;
   // 短遮罩在場時升級成失焦遮蔽也要暫停
   suspendAudioForProtection();
+  // blur 與 visibilitychange 會接連抵達，只在首次升起時通知
+  if (!wasSticky) emitProtectionChange(true);
 }
 
 /** 隱藏保護遮罩——走「重新接上訊號」的退場（雜訊 + 灰階還原） */
@@ -863,15 +892,20 @@ function hideProtectionOverlay(): void {
     overlayTimer = null;
   }
 
+  const wasSticky = stickyActive;
   stickyActive = false;
   const wasVisible = overlay.getAttribute('data-visible') === 'true';
   overlay.setAttribute('data-visible', 'false');
   overlay.setAttribute('aria-hidden', 'true');
 
   /* 本來就不可見（例如重覆 focus 事件）不必再演一次還原 */
-  if (!wasVisible) return;
+  if (!wasVisible) {
+    if (wasSticky) emitProtectionChange(false);
+    return;
+  }
 
   resumeAudioAfterProtection();
+  if (wasSticky) emitProtectionChange(false);
 
   overlay.setAttribute('data-restoring', 'true');
   if (restoreTimer !== null) window.clearTimeout(restoreTimer);

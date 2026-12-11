@@ -51,6 +51,7 @@ import ZoneBootArt from '../zone/ZoneBootArt';
 import { useZoneBootReady } from '../zone/useZoneBootReady';
 import { useZoneRouter, pushUrl, clearUrl } from '../zone/useZoneRouter';
 import { activateEntityKey } from '../../embed';
+import { PROTECTION_CHANGE_EVENT } from '../../scripts/content-protection';
 
 import SpriteViewer from './SpriteViewer';
 import VisualsPhantom, { resolvePhantomVariant } from './VisualsPhantom';
@@ -280,7 +281,7 @@ function LockedImageCell({ label }: { label?: string }) {
 // ──────────────────────────────────────────────────────────────
 const VMONO_API_BASE = getApiBase();
 
-function VisualsMonoPlayer({
+export function VisualsMonoPlayer({
   audioKey,
   title,
   subtitle,
@@ -344,9 +345,40 @@ function VisualsMonoPlayer({
     }
   }, []);
 
+  // 內容保護失效（失焦遮蔽）：正在播就暫停，退場時只續播自己暫停的那次
+  const pausedByProtectionRef = useRef(false);
+  useEffect(() => {
+    const onChange = (event: Event) => {
+      const a = audioRef.current;
+      if (!a) return;
+      const active = (event as CustomEvent<{ active?: boolean }>).detail
+        ?.active;
+      if (active === true) {
+        if (a.paused) return;
+        pausedByProtectionRef.current = true;
+        a.pause();
+        cancelAnimationFrame(rafRef.current);
+        setIsPlaying(false);
+      } else if (active === false && pausedByProtectionRef.current) {
+        pausedByProtectionRef.current = false;
+        a.play()
+          .then(() => {
+            setIsPlaying(true);
+            cancelAnimationFrame(rafRef.current);
+            rafRef.current = requestAnimationFrame(updateProgress);
+          })
+          .catch(() => {});
+      }
+    };
+    window.addEventListener(PROTECTION_CHANGE_EVENT, onChange);
+    return () => window.removeEventListener(PROTECTION_CHANGE_EVENT, onChange);
+  }, [updateProgress]);
+
   const handlePlay = () => {
     const a = audioRef.current;
     if (!a) return;
+    // 讀者在遮罩期間自行操作，就不再替他續播
+    pausedByProtectionRef.current = false;
     if (isPlaying) {
       a.pause();
       cancelAnimationFrame(rafRef.current);
