@@ -1,0 +1,88 @@
+/* History 編輯器「前文預覽」：寫作區塊上方的唯讀區 */
+.ned-prevview {
+  margin-bottom: 18px;
+  border: 1px dashed var(--hairline);
+  border-left: 3px solid var(--ned-accent, var(--hairline));
+  background: var(--bg-soft);
+}
+
+.ned-prevview-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
+}
+
+.ned-prevview-toggle {
+  border: 0;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.24em;
+  color: var(--ink-mute);
+}
+
+.ned-prevview-toggle:hover,
+.ned-prevview-source:hover {
+  color: var(--ned-accent, var(--ink));
+}
+
+.ned-prevview-source {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-serif-tc);
+  font-size: 12px;
+  color: var(--ink-mute);
+  text-decoration: none;
+}
+
+.ned-prevview-body {
+  padding: 0 12px 12px;
+}
+
+.ned-prevview-note,
+.ned-prevview-omitted {
+  margin: 0;
+  font-family: var(--font-serif-tc);
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+
+.ned-prevview-omitted {
+  margin-bottom: 6px;
+  text-align: center;
+  letter-spacing: 0.1em;
+}
+
+/* 淡化文字 + 上緣淡出，與下方正在寫的內容區隔 */
+.ned-prevview-prose {
+  max-height: 240px;
+  overflow-y: auto;
+  line-height: 1.8;
+  overflow-wrap: anywhere;
+  font-family: var(--font-serif-tc);
+  color: var(--ink-mute);
+  opacity: 0.85;
+  user-select: text;
+  -webkit-mask-image: linear-gradient(
+    to bottom,
+    transparent 0,
+    #000 28px,
+    #000 100%
+  );
+  mask-image: linear-gradient(to bottom, transparent 0, #000 28px, #000 100%);
+}
+
+.ned-prevview-prose img {
+  max-width: 100%;
+  height: auto;
+}
+
+.ned-prevview-prose p {
+  margin: 0 0 0.6em;
+}

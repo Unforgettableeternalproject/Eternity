@@ -127,6 +127,10 @@ const KNOWN_NON_UEP_KEYS = new Map<string, string>([
     'ned-recent-icons',
     'admin 編輯器的最近使用圖示——屬編輯者偏好，不該被讀者身分重置波及',
   ],
+  [
+    'ned-prev-progress-preview-collapsed',
+    'admin 編輯器的前文預覽收合狀態——屬編輯者偏好，不該被讀者身分重置波及',
+  ],
 ]);
 
 const SRC_ROOT = join(__dirname, '..', '..');
