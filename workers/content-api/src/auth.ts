@@ -1,3 +1,4 @@
+import { isLobbyToken, LOBBY_PAYLOAD } from './lobby-token';
 import type { Env, JwtPayload } from './types';
 
 // ===== Base64url 編解碼 =====
@@ -150,6 +151,8 @@ export async function requireJwtOrApiToken(
       jti: 'api-token',
     };
   }
+  // 路徑範圍由 index.ts 的 lobbyScopeGate 先行把關，這裡只認身分。
+  if (isLobbyToken(request, env)) return LOBBY_PAYLOAD;
   return requireJwt(request, env);
 }
 

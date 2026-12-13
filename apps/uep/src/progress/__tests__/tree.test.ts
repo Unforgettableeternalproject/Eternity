@@ -8,7 +8,7 @@
 
 import { describe, it, expect } from 'vitest';
 
-import { collectProgressLeafIds } from '../tree';
+import { collectProgressLeafIds, isFogApplicable } from '../tree';
 import type { ProgressTreeNode } from '../tree';
 
 function node(
@@ -196,5 +196,30 @@ describe('collectProgressLeafIds', () => {
       expect(leaves[leaves.length - 2]).toBe('s2');
       expect(leaves[leaves.length - 1]).toBe('s3');
     });
+  });
+});
+
+describe('isFogApplicable', () => {
+  const progressMeta = { progressPage: true };
+
+  it('探索者：進度頁、容器繼承、帶 gate 的頁面適用', () => {
+    expect(isFogApplicable(progressMeta, null, 'explorer')).toBe(true);
+    expect(isFogApplicable({}, progressMeta, 'explorer')).toBe(true);
+    expect(isFogApplicable({ gate: { flags: ['x'] } }, null, 'explorer')).toBe(
+      true
+    );
+  });
+
+  it('探索者：非進度頁且無 gate 不適用', () => {
+    expect(isFogApplicable({}, null, 'explorer')).toBe(false);
+    expect(isFogApplicable(null, null, 'explorer')).toBe(false);
+  });
+
+  it('觀測者：任何頁面都沒有迷霧', () => {
+    expect(isFogApplicable(progressMeta, null, 'observer')).toBe(false);
+    expect(isFogApplicable({}, progressMeta, 'observer')).toBe(false);
+    expect(isFogApplicable({ gate: { flags: ['x'] } }, null, 'observer')).toBe(
+      false
+    );
   });
 });

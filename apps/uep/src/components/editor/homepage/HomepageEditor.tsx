@@ -16,6 +16,7 @@ import {
   isRedactedMetadata,
   REDACTED_STUB_ERROR,
 } from '../../../lib/adminPageRead';
+import { adminHref } from '../editorHost';
 
 // ─── Props ───────────────────────────────────────────────────────────────────
 
@@ -323,7 +324,7 @@ export default function HomepageEditor({
           </button>
 
           {/* 返回按鈕 */}
-          <a href="/admin" style={backLinkStyle}>
+          <a href={adminHref('/admin')} style={backLinkStyle}>
             ← 返回
           </a>
         </div>

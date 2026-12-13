@@ -6,6 +6,8 @@ export interface Env {
   ROOT_ASSETS_BUCKET: R2Bucket;
   ALLOWED_ORIGINS: string;
   API_TOKEN?: string;
+  /** 個人大廳專用的限定權杖，只能打 lobby-token.ts 的白名單路由 */
+  LOBBY_TOKEN?: string;
   JWT_SECRET?: string;
   BOOTSTRAP_TOKEN?: string;
   /** visitor-counter Worker base URL，供 /api/widget/discord-stats 拿文件站訪客數 */
@@ -186,6 +188,8 @@ export interface ApiResponse<T = unknown> {
   meta?: ProgressMeta;
   /** key 撞名被擋（409）時的指路資訊（S10-1） */
   conflict?: KeyConflictInfo;
+  /** 頁面存檔後對應的版本；版本寫入失敗時為 null（存檔仍成功） */
+  version?: { id: number; seq: number } | null;
 }
 
 /**

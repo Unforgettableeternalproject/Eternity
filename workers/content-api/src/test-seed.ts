@@ -202,6 +202,8 @@ const BUSINESS_TABLES = [
   'history_interlink_index',
   'interlink_keys',
   'uep_flags',
+  // 版本歷史只清不種：各環境獨立，不從正式搬運（舊稿可能含未公開內容）
+  'page_versions',
 ] as const;
 
 export async function resetAndSeedTestData(

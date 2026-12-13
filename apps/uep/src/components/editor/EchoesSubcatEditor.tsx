@@ -12,6 +12,7 @@ import {
   getToast,
   sameOrder,
 } from './editorHelpers';
+import { adminHref } from './editorHost';
 
 interface SongItem {
   id: string;
@@ -282,7 +283,7 @@ export default function EchoesSubcatEditor({
                 </span>
                 <div className="ned-subcat-song-info">
                   <a
-                    href={`/admin/edit/${song.id}`}
+                    href={adminHref(`/admin/edit/${song.id}`)}
                     className="ned-subcat-song-title"
                   >
                     {song.title || '(無標題)'}
@@ -319,7 +320,7 @@ export default function EchoesSubcatEditor({
                   )}
                 </span>
                 <a
-                  href={`/admin/edit/${song.id}`}
+                  href={adminHref(`/admin/edit/${song.id}`)}
                   className="ned-subcat-song-edit"
                   style={{ color: accent }}
                   title="編輯歌曲"

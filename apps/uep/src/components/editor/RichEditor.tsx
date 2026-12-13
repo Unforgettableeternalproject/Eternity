@@ -35,6 +35,7 @@ import { UepEntityMark, UepCueMark } from './UepEmbedMarks';
 import EntityInfoChip from './EntityInfoChip';
 import FlagPicker from './FlagPicker';
 import GateConditionEditor from './GateConditionEditor';
+import PreviousProgressPreview from './PreviousProgressPreview';
 import { parseFlagsAttr, serializeFlagsAttr } from '../../progress/markers';
 import {
   parseGateCondition,
@@ -45,7 +46,14 @@ import { collectEmbeds } from '../../embed';
 import EntityIndexPicker, { loadEmbeddableEntries } from './EntityIndexPicker';
 import { useDragAutoScroll } from './useDragAutoScroll';
 import { EntitySuggest } from './EntitySuggestExtension';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from 'react';
 import {
   getToast,
   getDialog,
@@ -102,6 +110,12 @@ import './StorageDialogueEditor.css';
 import './ChangelogEditorBody.css';
 import './ThoughtStream.css';
 import './RichEditor.css';
+import { adminHref, assetOrigin, navigateAdmin } from './editorHost';
+
+// 版本紀錄面板只在開啟時才載入，不增加編輯器首載體積
+const VersionHistoryPanel = lazy(
+  () => import('./versions/VersionHistoryPanel')
+);
 
 // === Color palettes ===
 const TEXT_COLORS = [
@@ -336,6 +350,14 @@ export default function RichEditor({
   const [treeRefreshKey, setTreeRefreshKey] = useState(0);
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
+  const [versionsOpen, setVersionsOpen] = useState(false);
+  // 進入頁面即確保有 baseline 版本（列表端點對無版本頁面會以現況建立）
+  useEffect(() => {
+    if (isEntryMode || loadedRedacted) return;
+    void import('./versions/versionApi')
+      .then(({ listVersions }) => listVersions(currentPageId))
+      .catch(() => {});
+  }, [currentPageId, isEntryMode, loadedRedacted]);
   const [activeDropdown, setActiveDropdown] = useState<string | null>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
   // 編輯器中欄 scroll 容器：供 draggable atom 拖曳靠近上下緣自動捲動（#5）
@@ -1491,7 +1513,7 @@ export default function RichEditor({
   };
 
   const toAssetSrc = (key: string) =>
-    `/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`;
+    `${assetOrigin()}/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`;
 
   const insertOrReplaceImage = (src: string) => {
     if (!editor) return;
@@ -2026,7 +2048,7 @@ export default function RichEditor({
             ☰
           </button>
         )}
-        <a href="/admin" className="ned-header-area">
+        <a href={adminHref('/admin')} className="ned-header-area">
           $ admin / {area}
         </a>
         {isEntryMode ? (
@@ -2069,6 +2091,14 @@ export default function RichEditor({
                 </button>
               )}
               <span className="ned-shortcut-hint">Ctrl+S</span>
+              <button
+                type="button"
+                className={`ned-btn-ghost${versionsOpen ? ' is-active' : ''}`}
+                onClick={() => setVersionsOpen((v) => !v)}
+                title="版本紀錄"
+              >
+                History
+              </button>
               <a
                 href={
                   isEchoes
@@ -3005,7 +3035,9 @@ export default function RichEditor({
       )}
 
       {/* Body — 3 columns (or 2 in homepage mode) */}
-      <div className={`ned-body ${isPageType ? 'ned-body--no-tree' : ''}`}>
+      <div
+        className={`ned-body ${isPageType ? 'ned-body--no-tree' : ''}${versionsOpen && !isEntryMode ? ' ned-body--versions' : ''}`}
+      >
         {/* Left — Page Tree (hidden in homepage mode) */}
         {!isPageType && (
           <aside
@@ -3159,6 +3191,12 @@ export default function RichEditor({
                             ))}
                         </select>
                       </div>
+                    )}
+                    {area === 'history' && !loadedRedacted && (
+                      <PreviousProgressPreview
+                        apiBase={apiBase}
+                        pageId={currentPageId}
+                      />
                     )}
                     <EditorContent editor={editor} />
                     {isStorageClearing && (
@@ -3325,6 +3363,25 @@ export default function RichEditor({
               }
             />
           </aside>
+        )}
+        {/* 版本紀錄：右欄列表（遮住 Inspector）＋疊在編輯欄上的比較檢視 */}
+        {versionsOpen && !isEntryMode && (
+          <Suspense fallback={null}>
+            <VersionHistoryPanel
+              apiBase={apiBase}
+              area={area}
+              pageSlug={pageSlug}
+              pageId={currentPageId}
+              modeContext={{ area, zoneId, pageType, pageSlug }}
+              isDirty={isDirty}
+              onClose={() => setVersionsOpen(false)}
+              onRestored={() => {
+                // 已確認捨棄未存檔變更：略過 beforeunload 守衛後重新載入編輯頁
+                dirtyRef.current = false;
+                navigateAdmin(`/admin/edit/${area}/${pageSlug}`);
+              }}
+            />
+          </Suspense>
         )}
       </div>
       {/* Hidden file input for image upload */}

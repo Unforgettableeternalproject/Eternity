@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { beginRowDrag, getDialog } from './editorHelpers';
 import { renderIcon } from './IconLibrary';
+import { adminHref } from './editorHost';
 
 /** 通用陣列搬移 */
 function moveItem<T>(arr: T[], from: number, to: number): T[] {
@@ -416,7 +417,7 @@ export default function ZoneTabsEditor({
                             </span>
                           )}
                           <a
-                            href={`/admin/edit/${child.id}`}
+                            href={adminHref(`/admin/edit/${child.id}`)}
                             className="ned-zone-tab-item-title"
                           >
                             {child.title}
@@ -431,7 +432,9 @@ export default function ZoneTabsEditor({
                         </>
                       )}
                       <a
-                        href={child ? `/admin/edit/${child.id}` : '#'}
+                        href={
+                          child ? adminHref(`/admin/edit/${child.id}`) : '#'
+                        }
                         className="ned-zone-tab-item-edit"
                         style={{ color: accent }}
                         title="編輯頁面"

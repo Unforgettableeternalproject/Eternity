@@ -124,6 +124,35 @@ describe('POST /api/test/reset', () => {
     expect(await countRows('pages')).toBe(0);
   });
 
+  it('reset 清空 page_versions（含已命名版本），且不從快照種回', async () => {
+    await env.CONTENT_DB.batch([
+      env.CONTENT_DB.prepare(
+        `INSERT INTO page_versions (page_id, seq, content_hash, source, name, created_at, updated_at)
+         VALUES ('history/reset-test-page', 1, 'h1', 'editor', NULL, 'x', 'x')`
+      ),
+      env.CONTENT_DB.prepare(
+        `INSERT INTO page_versions (page_id, seq, content_hash, source, name, created_at, updated_at)
+         VALUES ('history/reset-test-page', 2, 'h2', 'manual', '已命名', 'x', 'x')`
+      ),
+    ]);
+    expect(await countRows('page_versions')).toBe(2);
+
+    const token = await signWith('super_admin');
+    const res = await worker.fetch(
+      createRequest('/api/test/reset', {
+        method: 'POST',
+        token,
+        body: JSON.stringify({ clearOnly: true }),
+      }),
+      env,
+      ctx
+    );
+    expect(res.status).toBe(200);
+    const json = (await res.json()) as { data?: { tables: string[] } };
+    expect(json.data?.tables).toContain('page_versions');
+    expect(await countRows('page_versions')).toBe(0);
+  });
+
   it('reset 同時重建 site homepage、清除刪除紀錄與兩個 test R2，並歸零讀者進度', async () => {
     const now = new Date().toISOString();
     await env.CONTENT_DB.batch([

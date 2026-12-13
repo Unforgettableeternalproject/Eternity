@@ -7,7 +7,8 @@ import {
 } from '../../audio';
 import { isSamePagePath } from '../../lib/pagePath';
 import type { GateCondition } from '../../progress';
-import { API_BASE, uploadAsset, deleteAsset } from './editorHelpers';
+import { uploadAsset, deleteAsset } from './editorHelpers';
+import { assetOrigin } from './editorHost';
 import { deriveSongCategoryFromPageId } from './echoesCategory';
 import EntityKeyField, { ENTITY_KEY_PATTERN } from './EntityKeyField';
 import GateConditionEditor from './GateConditionEditor';
@@ -603,7 +604,7 @@ export default function EchoesEditorBody({
   const selectFromLibrary = async (item: AudioPickerItem) => {
     setPickerSelecting(item.key);
     // 讀取 duration
-    const url = `${API_BASE}/api/assets/${item.key.split('/').map(encodeURIComponent).join('/')}`;
+    const url = `${assetOrigin()}/api/assets/${item.key.split('/').map(encodeURIComponent).join('/')}`;
     const duration = await readDurationFromUrl(url);
     const ext = item.key.split('.').pop()?.toLowerCase() || '';
     const bitrate =
@@ -1042,7 +1043,7 @@ export default function EchoesEditorBody({
         {data.coverImage ? (
           <div className="ned-cover-preview">
             <img
-              src={`${API_BASE}/api/assets/${data.coverImage
+              src={`${assetOrigin()}/api/assets/${data.coverImage
                 .split('/')
                 .map((s) => encodeURIComponent(s))
                 .join('/')}`}

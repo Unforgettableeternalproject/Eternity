@@ -345,6 +345,25 @@ describe('createScanline', () => {
     expect(progress.maxMarkerIdx).toBe(0);
   });
 
+  it('觀測者視角：標記與哨兵過線不寫任何進度', async () => {
+    const { createScanline, uepProgress } = await freshScanline();
+    uepProgress.setView('observer');
+    const { container, sentinel } = buildDom(
+      `<div data-role="${PROGRESS_MARKER_ROLE}" data-grants-flags="met:novia"></div>${MARK}`
+    );
+
+    const handle = createScanline({ pageId: PAGE_ID, container, sentinel });
+    const { markerIO, sentinelIO } = getObservers();
+    markerIO.trigger([markerIO.observed[0], markerIO.observed[1]]);
+    sentinelIO.trigger([sentinel]);
+    handle.destroy();
+
+    const state = uepProgress.getState();
+    expect(state.flags).toEqual([]);
+    expect(state.completedPageIds).toEqual([]);
+    expect(state.pageMarkers).toEqual({});
+  });
+
   it('IntersectionObserver 不存在時安靜降級', async () => {
     window.IntersectionObserver =
       undefined as unknown as typeof IntersectionObserver;

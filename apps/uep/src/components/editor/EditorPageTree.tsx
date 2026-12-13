@@ -10,6 +10,7 @@ import {
   getDefaultChildPageType,
 } from './editorModeRegistry';
 import { renderIcon } from './IconLibrary';
+import { adminHref, navigateAdmin } from './editorHost';
 
 interface PageTreeNode {
   id: string;
@@ -353,7 +354,7 @@ export default function EditorPageTree({
       });
       const json = await res.json();
       if (json.ok) {
-        window.location.href = `/admin/edit/${area}/${pageSlug}`;
+        navigateAdmin(`/admin/edit/${area}/${pageSlug}`);
       } else {
         setCreateError(json.error || '建立失敗');
         setCreateLoading(false);
@@ -386,7 +387,7 @@ export default function EditorPageTree({
       const json = await res.json();
       if (json.ok) {
         if (isSamePagePath(node.id, [area, currentSlug].join('/'))) {
-          window.location.href = '/admin';
+          navigateAdmin('/admin');
         } else {
           fetchTree();
         }
@@ -577,7 +578,7 @@ export default function EditorPageTree({
             </span>
           ) : (
             <a
-              href={`/admin/edit/${node.id}`}
+              href={adminHref(`/admin/edit/${node.id}`)}
               className="ned-tree-label"
               onClick={async (e) => {
                 if (isActive) {
@@ -587,7 +588,7 @@ export default function EditorPageTree({
                 if (!beforeNavigate) return; // 未提供守衛 → 原生跳轉
                 e.preventDefault();
                 const ok = await beforeNavigate(node.id);
-                if (ok) window.location.href = `/admin/edit/${node.id}`;
+                if (ok) navigateAdmin(`/admin/edit/${node.id}`);
               }}
             >
               {node.title || node.slug}

@@ -1455,13 +1455,7 @@ export default function StorageReader() {
           if (block.type === 'rich_text' || block.type === 'paragraph') {
             return renderStructuredHtml(block.content, i);
           }
-          return (
-            <div
-              key={i}
-              className="sto-prose"
-              dangerouslySetInnerHTML={{ __html: block.content }}
-            />
-          );
+          return renderHtmlWithUep(block.content, `sc-${i}`, 'sto-prose');
         })}
       </div>
     );
@@ -1541,11 +1535,7 @@ export default function StorageReader() {
         }
         default:
           elements.push(
-            <div
-              key={`${key}-${i}`}
-              className="sto-prose"
-              dangerouslySetInnerHTML={{ __html: el.outerHTML }}
-            />
+            ...renderHtmlWithUep(el.outerHTML, `${key}-${i}`, 'sto-prose')
           );
       }
     });

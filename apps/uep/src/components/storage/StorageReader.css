@@ -429,6 +429,9 @@
 .sto-prose p:empty {
   min-height: 1em;
 }
+.sto-prose img {
+  margin: 24px auto;
+}
 .sto-prose hr {
   border: none;
   height: 1px;

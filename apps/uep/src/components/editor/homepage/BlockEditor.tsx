@@ -16,6 +16,7 @@ import { TextAlign } from '@tiptap/extension-text-align';
 import { TextStyle } from '@tiptap/extension-text-style';
 import { Color } from '@tiptap/extension-color';
 import { UploadSpinner } from '../UploadSpinner';
+import { assetOrigin } from '../editorHost';
 const RT_API_BASE = '';
 import type {
   HomepageBlock,
@@ -919,7 +920,7 @@ function VisualsAudioForm({
           <label style={labelStyle}>預覽</label>
           <audio
             controls
-            src={`${RT_API_BASE}/api/assets/${data.audioKey.split('/').map(encodeURIComponent).join('/')}`}
+            src={`${assetOrigin()}/api/assets/${data.audioKey.split('/').map(encodeURIComponent).join('/')}`}
             style={{ width: '100%', maxWidth: 400, height: 36 }}
           />
         </div>
@@ -1032,7 +1033,7 @@ function RichTextForm({ html, onChange }: RichTextFormProps) {
       if (!res.ok) return;
       const json = await res.json();
       if (json.ok && json.data?.key) {
-        const url = `${RT_API_BASE}/api/assets/${json.data.key.split('/').map(encodeURIComponent).join('/')}`;
+        const url = `${assetOrigin()}/api/assets/${json.data.key.split('/').map(encodeURIComponent).join('/')}`;
         editor.chain().focus().setImage({ src: url }).run();
       }
     } catch {

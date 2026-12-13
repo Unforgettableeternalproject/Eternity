@@ -17,6 +17,7 @@ import { apiFetch, getDialog, getToast } from './editorHelpers';
 import ProgressOverview from './ProgressOverview';
 import SiteSettingsPanel from './SiteSettingsPanel';
 import './KeysManager.css';
+import { adminHref } from './editorHost';
 
 // ===== 型別（與 worker 端的回應形狀對齊）=====
 
@@ -1147,7 +1148,7 @@ export default function KeysManager() {
                 <div className="km-source-sub">{source.pageId}</div>
                 <a
                   className="km-usage-link"
-                  href={`/admin/edit/${source.pageId}`}
+                  href={adminHref(`/admin/edit/${source.pageId}`)}
                 >
                   跳到該頁編輯 →
                 </a>
@@ -1384,7 +1385,7 @@ export default function KeysManager() {
                   </div>
                   <a
                     className="km-usage-link"
-                    href={`/admin/edit/${page.pageId}`}
+                    href={adminHref(`/admin/edit/${page.pageId}`)}
                   >
                     跳到該頁編輯 →
                   </a>
@@ -1431,7 +1432,7 @@ export default function KeysManager() {
     <div className="km-usage-item" key={`${pageId}/${meta}`}>
       <div className="km-usage-title">{pageTitle || pageId}</div>
       <div className="km-usage-meta">{meta}</div>
-      <a className="km-usage-link" href={`/admin/edit/${pageId}`}>
+      <a className="km-usage-link" href={adminHref(`/admin/edit/${pageId}`)}>
         跳到該頁編輯 →
       </a>
     </div>
@@ -1767,7 +1768,7 @@ export default function KeysManager() {
                     <ul className="km-warnbar-list">
                       {storySongIssues.map((song) => (
                         <li key={song.pageId}>
-                          <a href={`/admin/edit/${song.pageId}`}>
+                          <a href={adminHref(`/admin/edit/${song.pageId}`)}>
                             {song.title || song.pageId}
                           </a>
                         </li>

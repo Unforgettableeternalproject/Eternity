@@ -216,7 +216,7 @@ export default function HistoryIsland() {
     if (ratio != null) return Math.min(100, Math.round(ratio * 100));
     // 尚無紀錄：首拍不再寫入 store（0.9.15.39）後，迷霧頁在掃描線
     // 移動前就是 0%；非迷霧頁本來就不追蹤，維持不顯示
-    return fogAppliesTo(lastRead.id, index) ? 0 : null;
+    return fogAppliesTo(lastRead.id, index, progress.view) ? 0 : null;
   })();
 
   /* ── 書頁內容：載入中 / 失敗 / 空白 / 正常 ── */

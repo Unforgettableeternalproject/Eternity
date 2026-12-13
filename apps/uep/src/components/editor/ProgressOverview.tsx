@@ -23,6 +23,7 @@ import {
 
 import { apiFetch, getToast } from './editorHelpers';
 import './ProgressOverview.css';
+import { adminHref } from './editorHost';
 
 // ===== 型別 =====
 
@@ -284,7 +285,7 @@ export default function ProgressOverview({
                       </span>
                       <a
                         className="po-title-link"
-                        href={`/admin/edit/${row.id}`}
+                        href={adminHref(`/admin/edit/${row.id}`)}
                         title={row.id}
                       >
                         {row.title || row.id}

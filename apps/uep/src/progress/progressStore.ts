@@ -388,6 +388,25 @@ function mutate(
   notify(source);
 }
 
+/**
+ * 「記錄讀者進度」專用的 mutation 入口：觀測者視角下一律 no-op。
+ *
+ * 觀測者本來就全知、浮島也禁用，記錄進度沒有意義，且會在切回探索者時
+ * 留下不該存在的足跡（已讀、旗標、迷霧解除）。閘門集中在這裡而不是
+ * 各呼叫端——掃描線、readers、浮島、DevTools 全部走 store，漏掉任何一個
+ * 呼叫點都會成為後門。
+ *
+ * 只有「記錄閱讀足跡／授予／解鎖」類 action 走這條；視角切換、印記、
+ * 重置、hydrate、便條與偏好設定沿用 `mutate`，觀測期間照常運作。
+ */
+function record(
+  source: ProgressChangeDetail['source'],
+  updater: (prev: ProgressState) => ProgressState
+): void {
+  if (state.view === 'observer') return;
+  mutate(source, updater);
+}
+
 /* ── 公開 API ── */
 export const uepProgress = {
   /** 取得目前狀態（唯讀快照，勿直接修改） */
@@ -412,7 +431,7 @@ export const uepProgress = {
   grantFlags(flags: string[]): void {
     const next = flags.filter((f) => !state.flags.includes(f));
     if (next.length === 0) return;
-    mutate('flags-granted', (prev) => ({
+    record('flags-granted', (prev) => ({
       ...prev,
       flags: [...prev.flags, ...next],
     }));
@@ -443,7 +462,7 @@ export const uepProgress = {
    */
   markPageVisited(pageId: string): void {
     if (!pageId) return;
-    mutate('page-visited', (prev) => ({
+    record('page-visited', (prev) => ({
       ...prev,
       lastVisitedPageId: pageId,
       lastVisitedAt: new Date().toISOString(),
@@ -456,7 +475,7 @@ export const uepProgress = {
    * store 只負責存值。
    */
   updateLostBookmark(patch: { missCount?: number; visible?: boolean }): void {
-    mutate('lost-bookmark', (prev) => ({
+    record('lost-bookmark', (prev) => ({
       ...prev,
       lostBookmark: {
         missCount: Math.min(
@@ -471,7 +490,7 @@ export const uepProgress = {
   /** 標記 History 頁面為已完成 */
   markPageCompleted(pageId: string): void {
     if (state.completedPageIds.includes(pageId)) return;
-    mutate('page-completed', (prev) => ({
+    record('page-completed', (prev) => ({
       ...prev,
       completedPageIds: [...prev.completedPageIds, pageId],
     }));
@@ -514,7 +533,7 @@ export const uepProgress = {
   /** 解鎖浮島 */
   unlockIsland(islandId: string): void {
     if (state.islandsUnlocked.includes(islandId)) return;
-    mutate('island-unlocked', (prev) => ({
+    record('island-unlocked', (prev) => ({
       ...prev,
       islandsUnlocked: [...prev.islandsUnlocked, islandId],
     }));
@@ -544,7 +563,7 @@ export const uepProgress = {
       if ((state.conceptsReadLevel[key] ?? -1) < value) patch[key] = value;
     }
     if (Object.keys(patch).length === 0) return;
-    mutate('concepts-read-level', (prev) => ({
+    record('concepts-read-level', (prev) => ({
       ...prev,
       conceptsReadLevel: { ...prev.conceptsReadLevel, ...patch },
     }));
@@ -561,7 +580,7 @@ export const uepProgress = {
     if (!zoneId) return;
     const current = state.zoneFamiliarity[zoneId] ?? 0;
     if (current >= ZONE_FAMILIARITY_CAP) return;
-    mutate('zone-familiarity', (prev) => ({
+    record('zone-familiarity', (prev) => ({
       ...prev,
       zoneFamiliarity: {
         ...prev.zoneFamiliarity,
@@ -580,7 +599,7 @@ export const uepProgress = {
    */
   addReadingTime(ms: number): void {
     if (!Number.isFinite(ms) || ms <= 0) return;
-    mutate('reading-time', (prev) => ({
+    record('reading-time', (prev) => ({
       ...prev,
       readingStats: { totalMs: prev.readingStats.totalMs + ms },
     }));
@@ -711,7 +730,7 @@ export const uepProgress = {
       prev.lastMarkerIdx === lastMarkerIdx
     )
       return;
-    mutate('marker-update', (p) => ({
+    record('marker-update', (p) => ({
       ...p,
       pageMarkers: {
         ...p.pageMarkers,
@@ -743,7 +762,7 @@ export const uepProgress = {
     if (next <= current) return;
     if (next < 1 && next - current < FOG_RATIO_WRITE_STEP) return;
     const factor = 10 ** FOG_RATIO_PRECISION;
-    mutate('fog-advance', (p) => ({
+    record('fog-advance', (p) => ({
       ...p,
       fogRatio: {
         ...p.fogRatio,

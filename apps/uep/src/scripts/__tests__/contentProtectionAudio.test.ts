@@ -22,6 +22,7 @@ import type { AudioState } from '../../audio/audioTypes';
 import {
   initContentProtection,
   FORCE_PROTECTION_KEY,
+  PROTECTION_CHANGE_EVENT,
   suspendAudioForProtection,
   resumeAudioAfterProtection,
 } from '../content-protection';
@@ -249,5 +250,67 @@ describe('遮罩觸發路徑與音訊', () => {
     focus();
     expect(h.fake.pause).not.toHaveBeenCalled();
     expect(h.fake.play).not.toHaveBeenCalled();
+  });
+});
+
+describe('保護遮罩事件廣播', () => {
+  const blur = () => window.dispatchEvent(new Event('blur'));
+  const focus = () => window.dispatchEvent(new Event('focus'));
+  const printScreen = () =>
+    document.dispatchEvent(new KeyboardEvent('keyup', { key: 'PrintScreen' }));
+  let received: boolean[];
+  const listener = (e: Event) =>
+    received.push((e as CustomEvent<{ active: boolean }>).detail.active);
+
+  beforeAll(() => {
+    // 前一組的監聽器已在同一個 window 上，這裡只需確保遮罩存在
+    localStorage.setItem(FORCE_PROTECTION_KEY, 'true');
+    document.body.dataset.readerPage = 'true';
+    initContentProtection();
+  });
+
+  afterAll(() => {
+    localStorage.removeItem(FORCE_PROTECTION_KEY);
+    delete document.body.dataset.readerPage;
+    document.getElementById('uep-content-protection')?.remove();
+    document.getElementById('uep-protection-overlay')?.remove();
+  });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    received = [];
+    window.addEventListener(PROTECTION_CHANGE_EVENT, listener);
+  });
+
+  afterEach(() => {
+    window.removeEventListener(PROTECTION_CHANGE_EVENT, listener);
+    focus();
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+  });
+
+  it('失焦遮蔽：升起派發 active:true，退場派發 active:false，重覆事件只算一次', () => {
+    blur();
+    blur();
+    expect(received).toEqual([true]);
+    focus();
+    focus();
+    expect(received).toEqual([true, false]);
+  });
+
+  it('PrintScreen 短遮罩不派發任何事件', () => {
+    printScreen();
+    vi.advanceTimersByTime(1500);
+    expect(received).toEqual([]);
+  });
+
+  it('短遮罩升級成失焦遮蔽：升起時派發 true，回焦派發 false', () => {
+    printScreen();
+    blur();
+    expect(received).toEqual([true]);
+    vi.advanceTimersByTime(1500);
+    expect(received).toEqual([true]);
+    focus();
+    expect(received).toEqual([true, false]);
   });
 });
