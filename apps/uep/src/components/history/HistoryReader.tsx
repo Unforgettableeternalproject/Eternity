@@ -100,6 +100,7 @@ import type {
   ArchwayCard,
 } from '../editor/homepage/types';
 import { fromContentBlock } from '../editor/homepage/types';
+import { renderHistoryBlocks } from './renderHistoryBlocks';
 import { getApiBase } from '../../lib/apiBase';
 
 type PageStatus = 'synced' | 'modified' | 'local_only';
@@ -228,15 +229,6 @@ function pageTypeLabel(type: PageType) {
   return labels[type] || 'PAGE';
 }
 
-function escapeHtml(value: string) {
-  return value
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;')
-    .replace(/'/g, '&#039;');
-}
-
 function slugifyHeading(text: string, index: number) {
   const base = text
     .trim()
@@ -244,39 +236,6 @@ function slugifyHeading(text: string, index: number) {
     .replace(/[^\p{L}\p{N}]+/gu, '-')
     .replace(/^-+|-+$/g, '');
   return base || `section-${index + 1}`;
-}
-
-function renderBlocks(blocks: ContentBlock[] | undefined) {
-  if (!blocks?.length) return '';
-
-  return blocks
-    .map((block) => {
-      const content = block.content || '';
-      switch (block.type) {
-        case 'rich_text':
-          return content;
-        case 'paragraph':
-          return /<\/?[a-z][\s\S]*>/i.test(content)
-            ? content
-            : `<p>${escapeHtml(content)}</p>`;
-        case 'heading': {
-          const rawLevel = Number(block.attrs?.level ?? 2);
-          const level = Math.min(6, Math.max(1, rawLevel));
-          return `<h${level}>${escapeHtml(content)}</h${level}>`;
-        }
-        case 'blockquote':
-          return `<blockquote><p>${escapeHtml(content)}</p></blockquote>`;
-        case 'code':
-          return `<pre><code>${escapeHtml(content)}</code></pre>`;
-        case 'divider':
-          return '<hr />';
-        case 'image':
-          return `<img src="${escapeHtml(content)}" alt="${escapeHtml(String(block.attrs?.alt ?? ''))}" />`;
-        default:
-          return content;
-      }
-    })
-    .join('\n');
 }
 
 function resolveInternalLink(
@@ -1320,7 +1279,7 @@ export default function HistoryReader() {
     try {
       const page = await fetchPageById(node.id);
       setCurrentPage(page);
-      setArticleHtml(renderBlocks(page.content));
+      setArticleHtml(renderHistoryBlocks(page.content));
       // 記錄最後造訪頁（S6-2 續讀顯示；與掃描線 pageMarkers 無關）
       getProgressManager().markPageVisited(node.id);
       // 一律先回到頂部，若有已儲存位置則在滾動軸顯示標記。

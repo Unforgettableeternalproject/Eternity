@@ -10,6 +10,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { isRedactedMetadata } from '../../lib/adminPageRead';
+import {
+  renderHistoryBlocks,
+  type HistoryContentBlock,
+} from '../history/renderHistoryBlocks';
 import { adminHref } from './editorHost';
 import {
   extractTailBlocks,
@@ -103,7 +107,10 @@ export default function PreviousProgressPreview({
       });
       const pageJson = (await pageRes.json()) as {
         ok?: boolean;
-        data?: { content?: string; metadata?: unknown } | null;
+        data?: {
+          content?: HistoryContentBlock[] | string;
+          metadata?: unknown;
+        } | null;
       };
       // 存根（未認證的封存頁替身）內容是空的，不當成前文
       if (
@@ -114,7 +121,13 @@ export default function PreviousProgressPreview({
         throw new Error('page');
       }
 
-      const tail = extractTailBlocks(pageJson.data.content ?? '', limit);
+      // API 回傳內容區塊陣列；與 reader 用同一套轉換取得 HTML
+      const raw = pageJson.data.content;
+      const html =
+        typeof raw === 'string'
+          ? raw
+          : renderHistoryBlocks(Array.isArray(raw) ? raw : []);
+      const tail = extractTailBlocks(html, limit);
       if (ctrl.signal.aborted) return;
       loadedRef.current = true;
       setState({

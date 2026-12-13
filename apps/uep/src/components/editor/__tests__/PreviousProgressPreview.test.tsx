@@ -51,8 +51,14 @@ describe('PreviousProgressPreview', () => {
         json({
           ok: true,
           data: {
-            content:
-              '<p>開頭</p><p>結尾<script>alert(1)</script></p><img src="x" onerror="alert(2)">',
+            content: [
+              {
+                id: 'b1',
+                type: 'rich_text',
+                content:
+                  '<p>開頭</p><p>結尾<script>alert(1)</script></p><img src="x" onerror="alert(2)">',
+              },
+            ],
             metadata: {},
           },
         }),
@@ -69,6 +75,35 @@ describe('PreviousProgressPreview', () => {
     const prose = container.querySelector('.ned-prevview-prose')!;
     expect(prose.textContent).toContain('結尾');
     expect(prose.innerHTML).not.toMatch(/script|onerror/i);
+  });
+
+  it('內容區塊陣列（API 實際格式）不會顯示成 [object Object]', async () => {
+    mockFetch({
+      '/api/content/history/tree': () => json({ ok: true, data: TREE }),
+      '/api/content/history/s1': () =>
+        json({
+          ok: true,
+          data: {
+            content: [
+              {
+                id: 'b1',
+                type: 'heading',
+                content: '標題',
+                attrs: { level: 2 },
+              },
+              { id: 'b2', type: 'paragraph', content: '最後一段' },
+            ],
+            metadata: {},
+          },
+        }),
+    });
+    const { container } = render(
+      <PreviousProgressPreview apiBase="" pageId="history/s2" />
+    );
+    await screen.findByRole('link', { name: '第一節' });
+    const prose = container.querySelector('.ned-prevview-prose')!;
+    expect(prose.textContent).toContain('最後一段');
+    expect(prose.textContent).not.toContain('[object Object]');
   });
 
   it('第一頁顯示提示，不再抓取內容頁', async () => {
