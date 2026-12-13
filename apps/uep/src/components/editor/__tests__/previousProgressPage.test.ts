@@ -106,6 +106,24 @@ describe('findPreviousProgressPage', () => {
     expect(findPreviousProgressPage(tree, 'history/s2')?.id).toBe('history/s1');
   });
 
+  it('略過草稿與軟刪除的頁面與其整段子樹', () => {
+    const tree = [
+      node('history/s1', 'section', { progressPage: true }),
+      {
+        ...node('history/c-draft', 'chapter', { progressPage: true }, [
+          node('history/d1', 'section'),
+        ]),
+        status: 'draft',
+      },
+      {
+        ...node('history/s-deleted', 'section', { progressPage: true }),
+        deletedAt: '2026-12-01T00:00:00.000Z',
+      },
+      node('history/s2', 'section', { progressPage: true }),
+    ];
+    expect(findPreviousProgressPage(tree, 'history/s2')?.id).toBe('history/s1');
+  });
+
   it('目前頁本身是容器時，上一頁取其前方最近的葉頁', () => {
     const tree = [
       node('history/c1', 'chapter', { progressPage: true }, [

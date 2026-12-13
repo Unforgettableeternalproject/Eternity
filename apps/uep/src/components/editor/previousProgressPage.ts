@@ -22,7 +22,7 @@ export interface PreviousProgressPage {
 
 interface OrderEntry {
   node: ProgressTreeNode;
-  /** 祖先鏈與自身都沒有 hidden／locked */
+  /** 祖先鏈與自身都不是 hidden／locked／草稿／軟刪除 */
   eligible: boolean;
   /** 可作為前文來源：有效進度頁、內容型別、子樹內沒有其他有效進度內容頁 */
   leaf: boolean;
@@ -36,7 +36,7 @@ interface OrderEntry {
  * - 取「葉」：容器（底下仍有有效進度內容頁的節點）不算，與
  *   `collectProgressLeafIds` 的葉定義一致，所以章節首節的上一頁會是前一章的最後一節，
  *   而不是章節容器本身。
- * - hidden／locked 的節點整段子樹略過（reader 同樣不可抵達）。
+ * - hidden／locked、草稿與軟刪除的節點整段子樹略過，只取讀者可見的頁面。
  * - 目前頁自己即使是 hidden／locked 仍會被定位，只是不會被當成來源。
  *
  * 找不到目前頁、或前面沒有進度葉頁時回 null。
@@ -53,8 +53,16 @@ export function findPreviousProgressPage(
   // 回傳：此子樹（含自身）是否含有可用的有效進度內容頁
   const walk = (node: ProgressTreeNode, parentEligible: boolean): boolean => {
     const meta = (node.metadata ?? {}) as Record<string, unknown>;
+    const row = node as ProgressTreeNode & {
+      status?: string;
+      deletedAt?: string | null;
+    };
     const eligible =
-      parentEligible && meta.hidden !== true && meta.locked !== true;
+      parentEligible &&
+      meta.hidden !== true &&
+      meta.locked !== true &&
+      row.status !== 'draft' &&
+      !row.deletedAt;
     const entry: OrderEntry = { node, eligible, leaf: false };
     order.push(entry);
 
