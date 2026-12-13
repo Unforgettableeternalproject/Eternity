@@ -35,6 +35,7 @@ import { UepEntityMark, UepCueMark } from './UepEmbedMarks';
 import EntityInfoChip from './EntityInfoChip';
 import FlagPicker from './FlagPicker';
 import GateConditionEditor from './GateConditionEditor';
+import PreviousProgressPreview from './PreviousProgressPreview';
 import { parseFlagsAttr, serializeFlagsAttr } from '../../progress/markers';
 import {
   parseGateCondition,
@@ -3190,6 +3191,12 @@ export default function RichEditor({
                             ))}
                         </select>
                       </div>
+                    )}
+                    {area === 'history' && !loadedRedacted && (
+                      <PreviousProgressPreview
+                        apiBase={apiBase}
+                        pageId={currentPageId}
+                      />
                     )}
                     <EditorContent editor={editor} />
                     {isStorageClearing && (
