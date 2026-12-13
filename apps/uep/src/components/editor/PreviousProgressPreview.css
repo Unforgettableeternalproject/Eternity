@@ -61,7 +61,7 @@
 
 /* 淡化文字 + 上緣淡出，與下方正在寫的內容區隔 */
 .ned-prevview-prose {
-  max-height: 240px;
+  max-height: 320px;
   overflow-y: auto;
   line-height: 1.8;
   overflow-wrap: anywhere;

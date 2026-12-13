@@ -25,7 +25,7 @@ import { sanitizeHtml } from './versions/diffEngine/sanitize';
 import './PreviousProgressPreview.css';
 
 /** 預設顯示的尾端區塊數 */
-export const PREVIEW_BLOCK_LIMIT = 5;
+export const PREVIEW_BLOCK_LIMIT = 20;
 const COLLAPSE_STORAGE_KEY = 'ned-prev-progress-preview-collapsed';
 
 function readCollapsed(): boolean {
