@@ -1,37 +1,18 @@
 /* eslint-disable no-undef */
 import { useEditor, EditorContent } from '@tiptap/react';
-import { StarterKit } from '@tiptap/starter-kit';
-import { Underline } from '@tiptap/extension-underline';
-import { TextStyle, FontSize } from '@tiptap/extension-text-style';
-import { Color } from '@tiptap/extension-color';
-import { FontFamily } from '@tiptap/extension-font-family';
-import { Highlight } from '@tiptap/extension-highlight';
-import { TextAlign } from '@tiptap/extension-text-align';
-import { Placeholder } from '@tiptap/extension-placeholder';
-import { Image } from '@tiptap/extension-image';
-import { Table } from '@tiptap/extension-table';
-import { TableRow } from '@tiptap/extension-table-row';
-import { TableHeader } from '@tiptap/extension-table-header';
-import { TableCell } from '@tiptap/extension-table-cell';
-import { Markdown } from '@tiptap/markdown';
-import { MarkdownPaste } from './MarkdownPaste';
-import UepDialogueNode from './UepDialogueNode';
-import InlineAudioNode from './InlineAudioNode';
-import ProgressMarkerNode from './ProgressMarkerNode';
-import EchoSpotNode, {
+import {
   buildEchoSpotAttributes,
   collectEchoSpotIssues,
   type EchoSpotAttributes,
 } from './EchoSpotNode';
 import EchoSongPicker, { type EchoSongChoice } from './EchoSongPicker';
-import VisualClueNode, {
+import {
   collectVisualClueIssues,
   type VisualClueAttributes,
 } from './VisualClueNode';
 import VisualsGalleryPicker, {
   type VisualsGalleryChoice,
 } from './VisualsGalleryPicker';
-import { UepEntityMark, UepCueMark } from './UepEmbedMarks';
 import EntityInfoChip from './EntityInfoChip';
 import FlagPicker from './FlagPicker';
 import GateConditionEditor from './GateConditionEditor';
@@ -45,6 +26,9 @@ import type { GateCondition } from '../../progress/gating';
 import { collectEmbeds } from '../../embed';
 import EntityIndexPicker, { loadEmbeddableEntries } from './EntityIndexPicker';
 import { useDragAutoScroll } from './useDragAutoScroll';
+import { buildEditorExtensions } from './editorExtensions';
+import { resolveEditorSourceHtml } from './pageContent';
+import { buildMarkdownExport, downloadBlob } from './exportMarkdown';
 import { EntitySuggest } from './EntitySuggestExtension';
 import React, {
   lazy,
@@ -60,7 +44,6 @@ import {
   extractAssetKey,
   deleteAsset,
   formatInterlinkKey,
-  htmlToMarkdown,
   resolveProgressToggles,
   commitPendingReorder,
   type PendingReorder,
@@ -472,52 +455,20 @@ export default function RichEditor({
     // 導致只移動選取範圍時工具列的 isActive 狀態凍結（粗體按鈕黏住等）。
     // 開啟後每次 transaction 都重渲染，工具列狀態才會跟著 selection 即時更新。
     shouldRerenderOnTransaction: true,
-    extensions: [
-      StarterKit.configure({
-        heading: { levels: [1, 2, 3] },
-        horizontalRule: {},
-        link: {
-          openOnClick: false,
-          autolink: true,
-          linkOnPaste: true,
-        },
-      }),
-      Underline,
-      TextStyle,
-      FontSize,
-      Color,
-      FontFamily,
-      Highlight.configure({ multicolor: true }),
-      TextAlign.configure({ types: ['heading', 'paragraph'] }),
-      Placeholder.configure({ placeholder: '開始寫作...' }),
-      Image.configure({ inline: false }),
-      Table.configure({ resizable: true }),
-      TableRow,
-      TableHeader,
-      TableCell,
-      UepDialogueNode,
-      InlineAudioNode,
-      ProgressMarkerNode,
-      EchoSpotNode,
-      VisualClueNode,
-      UepEntityMark,
-      UepCueMark,
+    extensions: buildEditorExtensions(
       // entity 自動偵測（S7-D-3）：打字命中匹配詞 → Tab 套 entity mark。
       // 僅 history——interactive embedding 是 History 文章專屬
       // （艾斯維爾 2026-07-07 定案），其他區域不掛偵測。
-      ...(area === 'history'
+      area === 'history'
         ? [
             EntitySuggest.configure({
               fetchEntries: () => loadEmbeddableEntries(apiBase),
             }),
           ]
-        : []),
-      Markdown,
-      MarkdownPaste,
-    ],
+        : []
+    ),
     content: isConcepts
-      ? initialContentBlocks?.find((b) => b.type === 'rich_text')?.content ||
-        '<p></p>'
+      ? resolveEditorSourceHtml(initialContentBlocks || [], modeId)
       : !editorMode.needsTipTap
         ? '<p></p>'
         : initialContent || '<p></p>',
@@ -1744,35 +1695,19 @@ export default function RichEditor({
   const handleExportMd = useCallback(() => {
     if (!editor) return;
 
-    // 用自製的 HTML → Markdown 轉換器，保證輸出乾淨的純文字
-    const md = htmlToMarkdown(editor.getHTML());
-
-    const frontmatter = [
-      '---',
-      `title: "${title.replace(/"/g, '\\"')}"`,
-      `slug: "${pageSlug}"`,
-      `area: "${area}"`,
-      `pageType: "${pageType}"`,
-      ...(icon ? [`icon: "${icon}"`] : []),
-      ...(description
-        ? [`description: "${description.replace(/"/g, '\\"')}"`]
-        : []),
-      `exportedAt: "${new Date().toISOString()}"`,
-      '---',
-      '',
-    ].join('\n');
-
-    const blob = new Blob([frontmatter + md], {
-      type: 'text/markdown;charset=utf-8',
+    const { filename, content } = buildMarkdownExport({
+      html: editor.getHTML(),
+      title,
+      slug: pageSlug,
+      area,
+      pageType,
+      icon,
+      description,
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${(pageSlug || 'page').replace(/\//g, '_')}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+    downloadBlob(
+      new Blob([content], { type: 'text/markdown;charset=utf-8' }),
+      filename
+    );
   }, [editor, title, pageSlug, area, pageType, icon, description]);
 
   const handleImportMd = useCallback(
@@ -3050,6 +2985,7 @@ export default function RichEditor({
               accent={accentMain}
               refreshKey={treeRefreshKey}
               beforeNavigate={handleBeforeNavigate}
+              isDirty={isDirty}
             />
           </aside>
         )}

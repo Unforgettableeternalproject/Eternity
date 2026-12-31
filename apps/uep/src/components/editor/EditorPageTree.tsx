@@ -12,6 +12,7 @@ import {
 } from './editorModeRegistry';
 import { renderIcon } from './IconLibrary';
 import { adminHref, navigateAdmin } from './editorHost';
+import BatchExportDialog from './BatchExportDialog';
 
 interface PageTreeNode {
   id: string;
@@ -36,6 +37,8 @@ interface EditorPageTreeProps {
    * 二次攔截。
    */
   beforeNavigate?: (targetPageId: string) => Promise<boolean>;
+  /** 目前編輯中的頁面是否有未儲存變更（批次匯出的提示用） */
+  isDirty?: boolean;
 }
 
 const NO_EDIT_TYPES = new Set<string>(); // page 類型已移至首頁編輯器
@@ -72,12 +75,14 @@ export default function EditorPageTree({
   accent,
   refreshKey,
   beforeNavigate,
+  isDirty = false,
 }: EditorPageTreeProps) {
   const [tree, setTree] = useState<PageTreeNode[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [contextNode, setContextNode] = useState<string | null>(null);
+  const [exportOpen, setExportOpen] = useState(false);
 
   // Inline 新增表單狀態
   const [creating, setCreating] = useState<{
@@ -702,6 +707,14 @@ export default function EditorPageTree({
       <div className="ned-tree-header">
         <span>page tree</span>
         <button
+          type="button"
+          className="ned-btn-ghost ned-btn-sm ned-tree-export"
+          disabled={loading || !!error}
+          onClick={() => setExportOpen(true)}
+        >
+          批次匯出
+        </button>
+        <button
           className="ned-tree-add"
           style={{ color: accent }}
           title="New root-level page"
@@ -713,6 +726,16 @@ export default function EditorPageTree({
       {loading && <div className="ned-tree-status">Loading...</div>}
       {error && <div className="ned-tree-status ned-tree-error">{error}</div>}
       {!loading && !error && renderNodeList(tree, 0, null, -1)}
+      {exportOpen && (
+        <BatchExportDialog
+          area={area}
+          apiBase={apiBase}
+          accent={accent}
+          tree={tree}
+          isDirty={isDirty}
+          onClose={() => setExportOpen(false)}
+        />
+      )}
     </div>
   );
 }
