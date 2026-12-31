@@ -14,13 +14,14 @@ import { getApiBase } from './apiBase';
 import { isMediaTokenStale } from './mediaUrl';
 import {
   assumeRestricted,
-  isRecentlyUnknown,
-  markRestrictionUnknown,
   getRestrictionState,
   isGuestPreview,
   requestLogin,
-  setRestrictionState,
+  confirmRestriction,
 } from './viewerState';
+
+export { confirmRestriction };
+export type { RestrictionAnswer } from './viewerState';
 
 export interface ContentFetchOptions {
   /**
@@ -45,51 +46,6 @@ function expireSession(sentToken: string | null): void {
   pendingLogout = auth.logout(true).finally(() => {
     pendingLogout = null;
   });
-}
-
-export type RestrictionAnswer = 'on' | 'off' | 'unknown';
-
-const CONFIRM_TIMEOUT_MS = 4000;
-let pendingConfirm: Promise<RestrictionAnswer> | null = null;
-
-async function askRestriction(): Promise<RestrictionAnswer> {
-  const abort = new globalThis.AbortController();
-  const timer = setTimeout(() => abort.abort(), CONFIRM_TIMEOUT_MS);
-  try {
-    const res = await fetch(`${getApiBase()}/api/viewer/restriction`, {
-      cache: 'no-store',
-      signal: abort.signal,
-    });
-    if (!res.ok) return 'unknown';
-    const json = (await res.json()) as { data?: { restriction?: unknown } };
-    const answer = json.data?.restriction;
-    if (answer !== 'on' && answer !== 'off') return 'unknown';
-    setRestrictionState(answer);
-    return answer;
-  } catch {
-    return 'unknown';
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/**
- * 向 Worker 確認限制是否開啟，並記住明確的答案。這是唯一能改變記住值的
- * 地方；失敗或讀不到時維持原值。
- */
-export function confirmRestriction(): Promise<RestrictionAnswer> {
-  if (isGuestPreview() || isRecentlyUnknown()) {
-    return Promise.resolve('unknown');
-  }
-  pendingConfirm ??= askRestriction()
-    .then((answer) => {
-      if (answer === 'unknown') markRestrictionUnknown();
-      return answer;
-    })
-    .finally(() => {
-      pendingConfirm = null;
-    });
-  return pendingConfirm;
 }
 
 async function observe(body: unknown, sentToken: string | null): Promise<void> {

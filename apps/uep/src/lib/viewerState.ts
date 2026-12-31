@@ -11,7 +11,7 @@
  */
 
 import { PROGRESS_STORAGE_KEY } from '../progress/adapters';
-import { isTestMode } from './apiBase';
+import { getApiBase, isTestMode } from './apiBase';
 import { isDevGuestPreview } from './devGuestPreview';
 
 export type RestrictionState = 'unknown' | 'off' | 'on';
@@ -33,6 +33,10 @@ export const ONBOARD_PENDING_KEY = isTestMode()
   ? 'uep.onboard-pending.v1:test'
   : 'uep.onboard-pending.v1';
 
+const PURGE_OWED_KEY = isTestMode()
+  ? 'uep.viewer.purge-owed.v1:test'
+  : 'uep.viewer.purge-owed.v1';
+
 export const RESTRICTION_STORAGE_KEY = isTestMode()
   ? 'uep.viewer.restriction.v1:test'
   : 'uep.viewer.restriction.v1';
@@ -48,6 +52,7 @@ export interface LoginRequiredDetail {
 }
 
 const UNKNOWN_REUSE_MS = 15_000;
+const ANSWER_REUSE_MS = 15_000;
 
 interface ViewerStore {
   state: RestrictionState;
@@ -55,6 +60,9 @@ interface ViewerStore {
   assumed: boolean;
   /** 在這個時間之前沿用「讀不到」的回答，不重問 */
   unknownUntil?: number;
+  /** 本次載入最後一次明確的確認結果與時間 */
+  answer?: 'on' | 'off';
+  answeredAt?: number;
 }
 
 declare global {
@@ -155,6 +163,24 @@ export function purgeLocalProgress(): void {
     window.localStorage.removeItem(GUEST_SNAPSHOT_KEY);
     window.localStorage.removeItem(ONBOARDED_KEY);
     window.localStorage.removeItem(ONBOARD_PENDING_KEY);
+    window.localStorage.removeItem(PURGE_OWED_KEY);
+  } catch {
+    // localStorage 不可用時本來就沒有紀錄
+  }
+}
+
+function isPurgeOwed(): boolean {
+  try {
+    return window.localStorage.getItem(PURGE_OWED_KEY) !== null;
+  } catch {
+    return false;
+  }
+}
+
+/** 訪客紀錄暫時留著，下次確定開啟時補作廢 */
+export function holdGuestRecords(): void {
+  try {
+    window.localStorage.setItem(PURGE_OWED_KEY, '1');
   } catch {
     // localStorage 不可用時本來就沒有紀錄
   }
@@ -166,7 +192,7 @@ function announce(): void {
   );
 }
 
-/** 記錄確認端點回覆的限制狀態；由未開啟轉為開啟時作廢訪客紀錄 */
+/** 記錄確認端點回覆的限制狀態；確定開啟且沒有讀者 session 時作廢訪客紀錄 */
 export function setRestrictionState(next: 'on' | 'off'): void {
   if (typeof window === 'undefined' || isGuestPreview()) return;
   const current = store();
@@ -179,8 +205,74 @@ export function setRestrictionState(next: 'on' | 'off'): void {
   } catch {
     // 寫不進去時只影響下次載入的第一拍
   }
-  if (turnedOn && !hasReaderSession()) purgeLocalProgress();
+  // 保留中：上次登出時確認不了開關而留下的訪客紀錄
+  if (next === 'on' && !hasReaderSession() && (turnedOn || isPurgeOwed())) {
+    purgeLocalProgress();
+  }
   if (changed) announce();
+}
+
+export type RestrictionAnswer = 'on' | 'off' | 'unknown';
+
+const CONFIRM_TIMEOUT_MS = 4000;
+let pendingConfirm: Promise<RestrictionAnswer> | null = null;
+
+async function askRestriction(): Promise<RestrictionAnswer> {
+  const abort = new globalThis.AbortController();
+  const timer = setTimeout(() => abort.abort(), CONFIRM_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${getApiBase()}/api/viewer/restriction`, {
+      cache: 'no-store',
+      signal: abort.signal,
+    });
+    if (!res.ok) return 'unknown';
+    const json = (await res.json()) as { data?: { restriction?: unknown } };
+    const answer = json.data?.restriction;
+    if (answer !== 'on' && answer !== 'off') return 'unknown';
+    setRestrictionState(answer);
+    store().answer = answer;
+    store().answeredAt = Date.now();
+    return answer;
+  } catch {
+    return 'unknown';
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
+ * 向 Worker 確認限制是否開啟，並記住明確的答案。這是唯一能改變記住值的
+ * 地方；失敗或讀不到時維持原值。
+ */
+export function confirmRestriction(): Promise<RestrictionAnswer> {
+  if (isGuestPreview() || isRecentlyUnknown()) {
+    return Promise.resolve('unknown');
+  }
+  pendingConfirm ??= askRestriction()
+    .then((answer) => {
+      if (answer === 'unknown') markRestrictionUnknown();
+      return answer;
+    })
+    .finally(() => {
+      pendingConfirm = null;
+    });
+  return pendingConfirm;
+}
+
+/**
+ * 做刪除、重置這類收不回的事之前要問的限制狀態：本次載入 15 秒內確認過就
+ * 沿用，否則重新確認（有逾時上限）。記住的值可能早已過期，不能直接拿來用。
+ */
+export function confirmRestrictionForCleanup(): Promise<RestrictionAnswer> {
+  const { answer, answeredAt = 0 } = store();
+  if (
+    !isGuestPreview() &&
+    answer &&
+    Date.now() - answeredAt < ANSWER_REUSE_MS
+  ) {
+    return Promise.resolve(answer);
+  }
+  return confirmRestriction();
 }
 
 /** 本次載入暫時照訪客呈現；不寫入任何東西 */

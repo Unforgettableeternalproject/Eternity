@@ -463,26 +463,149 @@ describe('限制開啟時的登出', () => {
   const SNAPSHOT = 'uep.reader.guest-progress.v1';
   const PROGRESS = 'uep.progress.v1';
 
+  /** 確認端點的回覆；'timeout' 代表一直沒回 */
+  let answer: 'on' | 'off' | 'timeout';
+  let asked: number;
+
   beforeEach(() => {
     delete window.__uepViewer;
-    fetchMock.mockImplementation(() =>
-      Promise.resolve(jsonResponse({ ok: true, data: null }))
+    answer = 'on';
+    asked = 0;
+    fetchMock.mockImplementation(
+      (url: string, init?: Parameters<typeof fetch>[1]) => {
+        if (String(url).endsWith('/api/viewer/restriction')) {
+          asked++;
+          if (answer !== 'timeout') {
+            return Promise.resolve(
+              jsonResponse({ ok: true, data: { restriction: answer } })
+            );
+          }
+          return new Promise((_resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new Error('aborted'))
+            );
+          });
+        }
+        if (/\/auth\/(login|register)$/.test(String(url))) {
+          return Promise.resolve(jsonResponse({ ok: true, data: AUTH_DATA }));
+        }
+        // rev 0：全新帳號，本機進度會被匯入
+        return Promise.resolve(
+          jsonResponse({ ok: true, data: null, meta: { rev: 0 } })
+        );
+      }
     );
-    window.localStorage.setItem(SESSION_KEY, JSON.stringify(AUTH_DATA));
-    window.localStorage.setItem(
-      SNAPSHOT,
-      JSON.stringify({ completedPageIds: ['history/old-guest'] })
-    );
+    window.localStorage.setItem(RESTRICTION, 'on');
   });
 
-  afterEach(() => delete window.__uepViewer);
+  afterEach(() => {
+    vi.useRealTimers();
+    delete window.__uepViewer;
+  });
 
-  it('不還原限制開啟前的訪客快照，本機鏡像整份刪掉', async () => {
-    window.localStorage.setItem(RESTRICTION, 'on');
+  const snapshot = () =>
+    JSON.stringify({ completedPageIds: ['history/old-guest'] });
+  /** 已登入、手上有登入前的訪客快照、鏡像是帳號的足跡 */
+  function loggedInWithSnapshot() {
+    window.localStorage.setItem(SESSION_KEY, JSON.stringify(AUTH_DATA));
+    window.localStorage.setItem(SNAPSHOT, snapshot());
+    window.localStorage.setItem(
+      PROGRESS,
+      JSON.stringify({ completedPageIds: ['history/account-only'] })
+    );
+  }
+  const stored = (key: string) => window.localStorage.getItem(key) ?? '';
+
+  it('確認仍開啟：不還原快照，本機鏡像整份刪掉', async () => {
+    loggedInWithSnapshot();
     const { uepReaderAuth } = await freshAuth();
     await uepReaderAuth.logout();
     expect(window.localStorage.getItem(SNAPSHOT)).toBeNull();
     expect(window.localStorage.getItem(PROGRESS)).toBeNull();
+  });
+
+  it.each([false, true])(
+    '記住開啟、實際已關閉：登出後訪客快照還原（過期 %s）',
+    async (expired) => {
+      answer = 'off';
+      loggedInWithSnapshot();
+      const { uepReaderAuth } = await freshAuth();
+      await uepReaderAuth.logout(expired);
+      expect(stored(PROGRESS)).toContain('history/old-guest');
+      expect(stored(PROGRESS)).not.toContain('account-only');
+      expect(stored(RESTRICTION)).toBe('off');
+    }
+  );
+
+  it.each([false, true])(
+    '確認逾時：快照保留、帳號足跡清掉；之後確定開啟才作廢（過期 %s）',
+    async (expired) => {
+      answer = 'timeout';
+      loggedInWithSnapshot();
+      const { uepReaderAuth } = await freshAuth();
+      vi.useFakeTimers();
+      const done = uepReaderAuth.logout(expired);
+      await vi.advanceTimersByTimeAsync(4000);
+      await done;
+      vi.useRealTimers();
+      expect(stored(SNAPSHOT)).toContain('history/old-guest');
+      expect(stored(PROGRESS)).toContain('history/old-guest');
+      expect(stored(PROGRESS)).not.toContain('account-only');
+
+      const { setRestrictionState } = await import('../../lib/viewerState');
+      setRestrictionState('on');
+      expect(window.localStorage.getItem(SNAPSHOT)).toBeNull();
+      expect(window.localStorage.getItem(PROGRESS)).toBeNull();
+    }
+  );
+
+  it.each(['off', 'timeout'] as const)(
+    '記住開啟、確認結果 %s：新帳號繼承本機的訪客進度',
+    async (result) => {
+      answer = result;
+      window.localStorage.setItem(PROGRESS, snapshot());
+      const { uepReaderAuth } = await freshAuth();
+      vi.useFakeTimers();
+      const done = uepReaderAuth.register({
+        username: 'reader-one',
+        password: 'password-123',
+      });
+      await vi.advanceTimersByTimeAsync(4000);
+      await done;
+      vi.useRealTimers();
+      const { getProgressManager } =
+        await import('../../progress/progressStore');
+      expect(getProgressManager().getState().completedPageIds).toContain(
+        'history/old-guest'
+      );
+    }
+  );
+
+  it('確認仍開啟：新帳號從乾淨狀態開始', async () => {
+    window.localStorage.setItem(PROGRESS, snapshot());
+    const { uepReaderAuth } = await freshAuth();
+    await uepReaderAuth.register({
+      username: 'reader-one',
+      password: 'password-123',
+    });
+    expect(stored(PROGRESS)).not.toContain('history/old-guest');
+  });
+
+  it('記住開啟、實際已關閉：登入前的訪客進度有存成快照', async () => {
+    answer = 'off';
+    window.localStorage.setItem(PROGRESS, snapshot());
+    const { uepReaderAuth } = await freshAuth();
+    await uepReaderAuth.login('reader-one', 'password-123');
+    expect(stored(SNAPSHOT)).toContain('history/old-guest');
+  });
+
+  it('剛確認過就沿用，不重打', async () => {
+    const { uepReaderAuth } = await freshAuth();
+    const { confirmRestriction } = await import('../../lib/viewerState');
+    await confirmRestriction();
+    await uepReaderAuth.login('reader-one', 'password-123');
+    await uepReaderAuth.logout();
+    expect(asked).toBe(1);
   });
 
   it('多個來源同時發現過期：只登出、只提示一次', async () => {
@@ -491,6 +614,7 @@ describe('限制開啟時的登出', () => {
       info,
       warning: vi.fn(),
     } as unknown as typeof window.__uepToastManager;
+    loggedInWithSnapshot();
     const { uepReaderAuth } = await freshAuth();
     await Promise.all([uepReaderAuth.logout(true), uepReaderAuth.logout(true)]);
     await uepReaderAuth.logout(true);

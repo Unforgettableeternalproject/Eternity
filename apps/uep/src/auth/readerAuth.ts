@@ -12,7 +12,11 @@
  * 時才上傳本地，見 `RemoteLoadResult`）。
  */
 
-import { LocalStorageAdapter, normalizeState } from '../progress/adapters';
+import {
+  LocalStorageAdapter,
+  normalizeState,
+  PROGRESS_STORAGE_KEY,
+} from '../progress/adapters';
 import { getProgressManager } from '../progress/progressStore';
 import { ServerAdapter } from '../progress/serverAdapter';
 import type { ProgressState } from '../progress/types';
@@ -22,9 +26,10 @@ import {
   MEDIA_TOKEN_REFRESH_MARGIN_MS,
 } from '../lib/mediaUrl';
 import {
-  getRestrictionState,
+  confirmRestrictionForCleanup,
   GUEST_SNAPSHOT_KEY,
-  isRestrictionConfirmedOn,
+  holdGuestRecords,
+  isGuestView,
   purgeLocalProgress,
   READER_SESSION_KEY,
 } from '../lib/viewerState';
@@ -120,14 +125,23 @@ function persistSession(): void {
   }
 }
 
+/**
+ * 訪客目前的進度。記住的限制狀態還是「開啟」時，store 裡是空白的初始值，
+ * 真正的足跡（如果有）只在本機鏡像裡。
+ */
+function guestProgress(): ProgressState | null {
+  return isGuestView()
+    ? new LocalStorageAdapter().loadSync()
+    : getProgressManager().getState();
+}
+
 /** 登入前把訪客的本地進度存成快照（整份 JSON，失敗靜默——不阻斷登入） */
 function saveGuestSnapshot(): void {
   if (typeof window === 'undefined' || !window.localStorage) return;
+  const state = guestProgress();
+  if (!state) return;
   try {
-    window.localStorage.setItem(
-      GUEST_SNAPSHOT_KEY,
-      JSON.stringify(getProgressManager().getState())
-    );
+    window.localStorage.setItem(GUEST_SNAPSHOT_KEY, JSON.stringify(state));
   } catch {
     // 寫不進去就當沒有快照，登出時退回歸零（原行為）
   }
@@ -143,6 +157,25 @@ function takeGuestSnapshot(): ProgressState | null {
     return normalizeState(JSON.parse(raw));
   } catch {
     return null;
+  }
+}
+
+/**
+ * 確認不了限制狀態時的登出：本機鏡像換成訪客快照（帳號的足跡不留下），
+ * 快照本身保留，之後確定開啟時由既有的作廢流程處理。
+ */
+function keepGuestMirror(): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    const snapshot = window.localStorage.getItem(GUEST_SNAPSHOT_KEY);
+    if (snapshot) {
+      window.localStorage.setItem(PROGRESS_STORAGE_KEY, snapshot);
+    } else {
+      window.localStorage.removeItem(PROGRESS_STORAGE_KEY);
+    }
+    holdGuestRecords();
+  } catch {
+    // localStorage 不可用時本來就沒有紀錄
   }
 }
 
@@ -334,6 +367,9 @@ let pendingLogout: Promise<void> | null = null;
  * flags／完成頁／便條／閱讀時數。共用瀏覽器的下一位訪客會直接繼承
  * 別人的閱讀足跡——這是隱私缺口，優先於「同一人登出再登入很無縫」。
  *
+ * 清資料前先確認限制開關（`confirmRestrictionForCleanup`，有逾時上限）：
+ * 記住的值可能過期，而下面的清除收不回來。
+ *
  * ⚠️ **四個步驟的順序不可對調**，每一步都在擋一個具體事故：
  * 1. `destroy()` 先跑——它會 flush 殘留進度，此時 token 仍有效，
  *    這些資料屬於原帳號，本來就該上傳。**必須 await**：flush 走 promise
@@ -352,9 +388,15 @@ let pendingLogout: Promise<void> | null = null;
  *    裝置上**——快照裡的印記是訪客自己的、先於登入存在，不在此限；
  *    reset 分支則必須清，詳見 `progressStore.reset()` 的註解。
  *
+ *    第 4 步依確認結果分三路：確定開啟——歸零並刪掉鏡像與快照（訪客不保存
+ *    進度）；只剩記住的「開啟」而確認不了——鏡像換成訪客快照、快照保留，
+ *    之後確定開啟時補作廢；其餘照上述的還原或歸零。
+ *
  * @param expired token 過期觸發時為 true（UI 可顯示不同訊息）
  */
 async function performLogout(expired: boolean): Promise<void> {
+  // 要在 destroy 之前問完：destroy 與清 session 之間不插入等待
+  const restriction = await confirmRestrictionForCleanup();
   const flushed = await serverAdapter?.destroy();
   serverAdapter = null;
   session = null;
@@ -362,15 +404,22 @@ async function performLogout(expired: boolean): Promise<void> {
   scheduleMediaRefresh();
   const progress = getProgressManager();
   await progress.setAdapter(new LocalStorageAdapter(), { hydrate: false });
-  // 限制開啟時訪客沒有進度：限制開啟前存的快照不還原，本機鏡像整份刪掉
-  const restricted = isRestrictionConfirmedOn();
-  const guestSnapshot = restricted ? null : takeGuestSnapshot();
-  if (guestSnapshot) {
-    progress.restoreSnapshot(guestSnapshot);
-  } else {
+  if (restriction === 'on') {
+    // 限制開啟時訪客沒有進度：開啟前存的快照不還原，本機鏡像整份刪掉
     progress.reset({ keepObserverEver: false });
+    purgeLocalProgress();
+  } else if (isGuestView()) {
+    // 只剩記住的「開啟」而確認不了：store 不落地，直接整理本機鏡像
+    progress.reset({ keepObserverEver: false });
+    keepGuestMirror();
+  } else {
+    const guestSnapshot = takeGuestSnapshot();
+    if (guestSnapshot) {
+      progress.restoreSnapshot(guestSnapshot);
+    } else {
+      progress.reset({ keepObserverEver: false });
+    }
   }
-  if (restricted) purgeLocalProgress();
   notify();
   if (typeof window !== 'undefined') {
     if (expired) {
@@ -431,6 +480,7 @@ export const uepReaderAuth = {
     email?: string;
     alias?: string;
   }): Promise<AuthResult> {
+    const confirmation = confirmRestrictionForCleanup();
     const res = await postJson<AuthResponseData>(
       '/api/uep/auth/register',
       input
@@ -438,12 +488,19 @@ export const uepReaderAuth = {
     if (!res.ok || !res.data) {
       return { ok: false, error: res.error || '註冊失敗' };
     }
+    const restriction = await confirmation;
     /* 訪客進度由新帳號繼承（setAdapter 的 absent 分支上傳），身分被
        消費掉——不留還原點，之後登出以全新訪客看待 */
-    clearGuestSnapshot();
     // 限制開啟時訪客沒有進度，新帳號從乾淨狀態開始
-    if (getRestrictionState() === 'on') {
+    if (restriction === 'on') {
+      clearGuestSnapshot();
       getProgressManager().reset({ keepObserverEver: false });
+    } else if (isGuestView()) {
+      // 確認不了：從本機鏡像接手可繼承的進度，快照留著
+      const inherited = guestProgress();
+      if (inherited) getProgressManager().restoreSnapshot(inherited);
+    } else {
+      clearGuestSnapshot();
     }
     applyAuthData(res.data);
     await attachServerAdapter();
@@ -452,6 +509,7 @@ export const uepReaderAuth = {
 
   /** 登入；成功後切換 ServerAdapter（伺服器優先合併） */
   async login(username: string, password: string): Promise<AuthResult> {
+    const confirmation = confirmRestrictionForCleanup();
     const res = await postJson<AuthResponseData>('/api/uep/auth/login', {
       username,
       password,
@@ -459,9 +517,10 @@ export const uepReaderAuth = {
     if (!res.ok || !res.data) {
       return { ok: false, error: res.error || '登入失敗' };
     }
+    const restriction = await confirmation;
     /* 既有帳號：進度以帳號為主、不繼承訪客——先把訪客足跡存成快照，
        登出時原樣還原（此刻 session 必為 null，state 就是訪客的） */
-    if (getRestrictionState() !== 'on') saveGuestSnapshot();
+    if (restriction !== 'on') saveGuestSnapshot();
     applyAuthData(res.data);
     await attachServerAdapter();
     return { ok: true };

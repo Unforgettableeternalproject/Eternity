@@ -50,6 +50,19 @@ describe('訪客進度', () => {
     expect(window.localStorage.getItem(ONBOARDED_KEY)).toBe('x');
   });
 
+  it('記住的「開啟」已過期：確認關閉後讀回本機進度，寫入不會蓋掉它', async () => {
+    window.localStorage.setItem(RESTRICTION_STORAGE_KEY, 'on');
+    const progress = await loadStore();
+    const { setRestrictionState } = await import('../../lib/viewerState');
+    setRestrictionState('off');
+    expect(progress.getState().completedPageIds).toEqual(['history/a']);
+    progress.markPageCompleted('history/b');
+    expect(progress.getState().completedPageIds).toEqual([
+      'history/a',
+      'history/b',
+    ]);
+  });
+
   it('本次載入才得知限制開啟：立即清掉', async () => {
     const progress = await loadStore();
     expect(progress.getState().completedPageIds).toEqual(['history/a']);

@@ -31,6 +31,7 @@ import {
 } from './types';
 import { getSetting } from '../lib/uepSettings';
 import {
+  hasReaderSession,
   isGuestView,
   recordFirstVisit,
   VIEWER_CHANGE_EVENT,
@@ -1038,11 +1039,23 @@ export const uepProgress = {
 /* ── window bridge（跨 React island 單例保證） ── */
 if (typeof window !== 'undefined' && !window.__uepProgress) {
   window.__uepProgress = uepProgress;
-  // 本次載入才得知限制開啟：丟掉已讀進記憶體的訪客進度
+  // 本次載入才得知限制開啟：丟掉已讀進記憶體的訪客進度。
+  // 反過來（記住的「開啟」已過期）：開站時沒讀本機足跡，這時要讀回來，
+  // 否則下一次寫入會拿空白狀態蓋掉它
+  let detached = isGuestView();
   window.addEventListener(VIEWER_CHANGE_EVENT, () => {
-    if (!isGuestView()) return;
-    state = createInitialState();
-    notify('reset');
+    if (isGuestView()) {
+      detached = true;
+      state = createInitialState();
+      notify('reset');
+      return;
+    }
+    if (!detached || hasReaderSession()) return;
+    detached = false;
+    const local = new LocalStorageAdapter().loadSync();
+    if (!local) return;
+    state = local;
+    notify('hydrate');
   });
 }
 
