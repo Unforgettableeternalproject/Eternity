@@ -7,8 +7,19 @@
  */
 
 import { requireJwt } from './auth';
-import { isAlwaysPublic, isGuestReadable } from './viewer-access';
-import { GUEST_ROW_COLS } from './guest-view';
+import { isAlwaysPublic } from './viewer-access';
+import { createGuestContext } from './guest-context';
+import {
+  GUEST_ROW_COLS,
+  isReadableRow,
+  readableConceptsIds,
+} from './guest-view';
+import {
+  backfillPublicRefs,
+  dependentsMark,
+  refreshPublicRefs,
+  withStaleFlag,
+} from './public-refs';
 import { parseMetadata } from './visibility';
 import type { Env, PageRow } from './types';
 
@@ -34,9 +45,12 @@ function respond(
 
 /** 公開狀態變更後的衍生資料更新掛在這裡 */
 async function onVisibilityChanged(
-  _env: Env,
-  _changedIds: string[]
-): Promise<void> {}
+  env: Env,
+  changedIds: string[],
+  before: number | null
+): Promise<boolean> {
+  return refreshPublicRefs(env, changedIds, before);
+}
 
 async function listVisibility(
   env: Env,
@@ -50,10 +64,16 @@ async function listVisibility(
     .all<PageRow>();
   const rows = results || [];
   const byId = new Map(rows.map((row) => [row.id, row]));
+  const context = createGuestContext(env.CONTENT_DB);
+  const gates = {
+    concepts:
+      area === 'concepts'
+        ? await readableConceptsIds(context)
+        : new Set<string>(),
+    flags: area === 'echoes' ? await context.flags() : new Set<string>(),
+  };
   const readable = new Set(
-    rows
-      .filter((row) => isGuestReadable(row, parseMetadata(row.metadata)))
-      .map((row) => row.id)
+    rows.filter((row) => isReadableRow(row, gates)).map((row) => row.id)
   );
 
   const hasClosedAncestor = (row: PageRow): boolean => {
@@ -197,12 +217,55 @@ async function updateVisibility(
       ).bind(value, ...slice)
     );
   }
+  let stale = false;
   if (statements.length > 0) {
+    const before = await dependentsMark(env);
     await env.CONTENT_DB.batch(statements);
-    await onVisibilityChanged(env, changed);
+    stale = await onVisibilityChanged(env, changed, before);
   }
 
-  return respond({ ok: true, data: { changed } }, 200, cors);
+  return withStaleFlag(
+    respond({ ok: true, data: { changed } }, 200, cors),
+    stale
+  );
+}
+
+const BACKFILL_DEFAULT = 2;
+const BACKFILL_MAX = 25;
+const AREAS = ['history', 'echoes', 'visuals', 'concepts', 'storage', 'portal'];
+
+/** 重建公開資產引用的一批；`{ cursor, limit, area, onlyMissing }` 皆選填 */
+async function runBackfill(
+  request: Request,
+  env: Env,
+  cors: Record<string, string>
+): Promise<Response> {
+  let body: Record<string, unknown> = {};
+  try {
+    const text = await request.text();
+    if (text) body = JSON.parse(text) ?? {};
+  } catch {
+    return respond({ ok: false, error: 'Invalid JSON body' }, 400, cors);
+  }
+  const { cursor, limit, area, onlyMissing } = body;
+  if (area !== undefined && area !== null && !AREAS.includes(area as string)) {
+    return respond({ ok: false, error: 'area 不是有效的區域' }, 400, cors);
+  }
+  try {
+    const data = await backfillPublicRefs(env, {
+      cursor: typeof cursor === 'string' && cursor ? cursor : null,
+      limit:
+        typeof limit === 'number' && Number.isInteger(limit)
+          ? Math.min(Math.max(limit, 1), BACKFILL_MAX)
+          : BACKFILL_DEFAULT,
+      area: (area as string | null | undefined) ?? null,
+      onlyMissing: onlyMissing === true,
+    });
+    return respond({ ok: true, data }, 200, cors);
+  } catch (error) {
+    console.error('公開資產引用 backfill 失敗：', error);
+    return respond({ ok: false, error: '重建失敗' }, 500, cors);
+  }
 }
 
 export async function handleVisibilityRoutes(
@@ -212,9 +275,16 @@ export async function handleVisibilityRoutes(
   env: Env,
   cors: Record<string, string>
 ): Promise<Response | null> {
-  if (path !== '/api/admin/visibility') return null;
+  const backfill = path === '/api/admin/public-refs/backfill';
+  if (!backfill && path !== '/api/admin/visibility') return null;
   if (!(await requireJwt(request, env))) {
     return respond({ ok: false, error: 'Unauthorized' }, 401, cors);
+  }
+  if (backfill) {
+    if (request.method !== 'POST') {
+      return respond({ ok: false, error: 'Method not allowed' }, 405, cors);
+    }
+    return runBackfill(request, env, cors);
   }
   if (request.method === 'GET') {
     const area = url.searchParams.get('area')?.trim();

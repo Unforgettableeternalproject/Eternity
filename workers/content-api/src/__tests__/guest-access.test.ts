@@ -19,7 +19,12 @@ import pageVersionsSource from '../page-versions.ts?raw';
 import rootRoutesSource from '../root-routes.ts?raw';
 import type { Env } from '../types';
 import uepAuthSource from '../uep-auth.ts?raw';
-import { isGuestRestrictionEnabled } from '../viewer-access';
+import {
+  expireGuestRestrictionCache,
+  readGuestRestriction,
+  isGuestRestrictionEnabled,
+  resetGuestRestrictionCache,
+} from '../viewer-access';
 
 /**
  * 訪客存取限制：所有斷言都經由對 Worker 發 HTTP 請求取得。
@@ -90,6 +95,7 @@ async function token(
 }
 
 async function setRestriction(value: boolean | null) {
+  resetGuestRestrictionCache();
   await db()
     .prepare("DELETE FROM uep_settings WHERE key = 'guest_restriction'")
     .run();
@@ -189,6 +195,57 @@ const publicHtml = [
 
 /** 一套涵蓋各區、公開與非公開混合的內容 */
 async function seedWorld() {
+  // 公開但完全封存的歌曲，以及只以它為手動來源的條目
+  await seed({
+    id: 'echoes/cnry-sealed',
+    type: 'song',
+    isPublic: true,
+    title: 'cnry-sealedtitle',
+    metadata: {
+      entityKey: 'cnry-sealedentity',
+      storyKey: 'cnry-sealedstory',
+      audioFile: 'audio/cnry-sealed.mp3',
+      spoilerRevisions: [
+        { id: 'x', sourceLevel: 3, gate: { requiresFlags: ['cnry-never'] } },
+      ],
+    },
+  });
+  await seed({
+    id: 'concepts/cnry-viasealed',
+    type: 'type',
+    title: 'cnry-viasealedpage',
+    metadata: { stack_style: 'dossier' },
+    content: [
+      {
+        id: 's',
+        type: 'dossier',
+        content: JSON.stringify({
+          variants: [
+            {
+              id: 'u',
+              subcategories: [
+                {
+                  label: 'cnry-sub',
+                  groups: [
+                    {
+                      label: 'cnry-group',
+                      entries: [
+                        {
+                          name: 'cnry-viaentry',
+                          entityKey: 'cnry-viakey',
+                          sourcePageIds: ['echoes/cnry-sealed'],
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      },
+    ],
+  });
   await seed({ id: 'history/homepage', type: 'homepage', isPublic: false });
   await db()
     .prepare('UPDATE pages SET title = ?, content = ? WHERE id = ?')
@@ -389,8 +446,6 @@ type RouteClass =
   | 'public'
   /** 沒有 GET 行為 */
   | 'no-get'
-  /** 尚無訪客視圖，限制開啟時仍會回非公開資料 */
-  | 'uncovered'
   /** 路由分派用的前綴字串或組網址用的常數，不是端點 */
   | 'not-a-route';
 
@@ -416,9 +471,15 @@ const ROUTES: Record<string, Route> = {
   '/api/assets/deleted/record': { kind: 'no-get' },
   '/api/assets/rename': { kind: 'no-get' },
   '/^\\/api\\/assets\\/(.+)$/': {
-    kind: 'uncovered',
-    get: ['/api/assets/images/probe.txt'],
+    kind: 'guest',
+    get: [
+      '/api/assets/images/probe.txt',
+      '/api/assets/images/cnry-image.png',
+      '/api/assets/images/missing.png',
+    ],
   },
+  '/api/media-token': { kind: 'auth', get: ['/api/media-token'] },
+  '/api/admin/public-refs/backfill': { kind: 'no-get' },
   '/api/content/purge': { kind: 'no-get' },
   '/api/content/sync/import': { kind: 'no-get' },
   '/api/content/sync/status': {
@@ -437,7 +498,7 @@ const ROUTES: Record<string, Route> = {
     ),
   },
   '/api/concepts/entity-index': {
-    kind: 'uncovered',
+    kind: 'guest',
     get: ['/api/concepts/entity-index'],
   },
   '/api/interlink/anchors': {
@@ -468,27 +529,30 @@ const ROUTES: Record<string, Route> = {
   '/^\\/api\\/flags\\/(.+)\\/rename$/': { kind: 'no-get' },
   '/^\\/api\\/flags\\/(.+)$/': { kind: 'auth', get: ['/api/flags/x'] },
   '/api/echoes/entity-index': {
-    kind: 'uncovered',
+    kind: 'guest',
     get: ['/api/echoes/entity-index'],
   },
   '/api/echoes/entity-song': {
-    kind: 'uncovered',
-    get: ['/api/echoes/entity-song?key=cnry-entity'],
+    kind: 'guest',
+    get: [
+      '/api/echoes/entity-song?key=cnry-entity',
+      '/api/echoes/entity-song?key=cnry-sealedentity',
+    ],
   },
   '/api/echoes/song': {
-    kind: 'uncovered',
+    kind: 'guest',
     get: ['/api/echoes/song?id=echoes/cnry-song'],
   },
   '/api/visuals/entity-index': {
-    kind: 'uncovered',
+    kind: 'guest',
     get: ['/api/visuals/entity-index'],
   },
   '/api/visuals/entity-gallery': {
-    kind: 'uncovered',
+    kind: 'guest',
     get: ['/api/visuals/entity-gallery?key=cnry-entity'],
   },
   '/api/visuals/gallery': {
-    kind: 'uncovered',
+    kind: 'guest',
     get: ['/api/visuals/gallery?id=visuals/cnry-gallery'],
   },
   '/^\\/api\\/content\\/([a-z]+)\\/(.+)\\/metadata$/': { kind: 'no-get' },
@@ -692,13 +756,6 @@ describe('金絲雀掃描（限制開啟）', () => {
     const res = await call(url);
     expect(denied).toContain(res.status);
     expect(res.text).not.toMatch(/cnry/i);
-  });
-
-  // 這些出口還沒有訪客視圖。補上之後這裡會失敗，屆時把該路由改列 guest
-  it.each(getUrls('uncovered'))('已知未涵蓋：%s 仍會外流', async (url) => {
-    const res = await call(url);
-    expect(res.status).toBe(200);
-    expect(res.text).toMatch(/cnry/i);
   });
 
   it('公開頁清洗後保留正文與呈現節點', async () => {
@@ -1603,6 +1660,7 @@ describe('開關讀取', () => {
     await db()
       .prepare('ALTER TABLE uep_settings RENAME TO uep_settings_x')
       .run();
+    resetGuestRestrictionCache();
     try {
       await expectOpen(true);
     } finally {
@@ -1618,7 +1676,45 @@ describe('開關讀取', () => {
         first: () => Promise.reject(new Error('D1_ERROR: network')),
       }),
     } as unknown as D1Database;
+    resetGuestRestrictionCache();
     expect(await isGuestRestrictionEnabled(failing)).toBe(true);
+  });
+
+  const failingDb = () =>
+    ({
+      prepare: () => ({
+        first: () => Promise.reject(new Error('D1_ERROR: network')),
+      }),
+    }) as unknown as D1Database;
+
+  it('讀不到且沒有上一次的值：內容視為開啟、資產端點得知為未知', async () => {
+    resetGuestRestrictionCache();
+    expect(await isGuestRestrictionEnabled(failingDb())).toBe(true);
+    expect(await readGuestRestriction(failingDb())).toBeNull();
+  });
+
+  it('讀取失敗時沿用上一次讀到的值', async () => {
+    for (const value of [true, false]) {
+      await setRestriction(value);
+      expect(await isGuestRestrictionEnabled(db())).toBe(value);
+      expireGuestRestrictionCache();
+      expect(await isGuestRestrictionEnabled(failingDb())).toBe(value);
+      expect(await readGuestRestriction(failingDb())).toBe(value);
+    }
+  });
+
+  it('60 秒內不重讀，過期後才看到新值', async () => {
+    await setRestriction(false);
+    expect(await isGuestRestrictionEnabled(db())).toBe(false);
+    await db()
+      .prepare(
+        "UPDATE uep_settings SET value = 'true' WHERE key = 'guest_restriction'"
+      )
+      .run();
+    expect(await isGuestRestrictionEnabled(db())).toBe(false);
+    expect(await readGuestRestriction(db())).toBe(false);
+    expireGuestRestrictionCache();
+    expect(await readGuestRestriction(db())).toBe(true);
   });
 
   async function setRaw(value: string | null) {

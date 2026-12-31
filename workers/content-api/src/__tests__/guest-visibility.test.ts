@@ -65,7 +65,12 @@ beforeEach(async () => {
 
 describe('migration 0035', () => {
   it('套用前就存在的頁面維持非公開，重複套用不出錯', async () => {
+    // 0035 之前的狀態沒有引用失效的 trigger；測完照原樣建回
+    const { results: triggers } = await db()
+      .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'")
+      .all<{ name: string; sql: string }>();
     await db().batch([
+      ...triggers.map((t) => db().prepare(`DROP TRIGGER ${t.name}`)),
       db().prepare('DROP TABLE public_asset_refs'),
       db().prepare('ALTER TABLE pages DROP COLUMN is_public'),
     ]);
@@ -81,6 +86,7 @@ describe('migration 0035', () => {
       .map((sql) => sql.trim())
       .filter(Boolean);
     await db().batch(statements.map((sql) => db().prepare(sql)));
+    await db().batch(triggers.map((t) => db().prepare(t.sql)));
     expect(await isPublic('visuals/old')).toBe(0);
 
     // 已套用過的 migration 由紀錄表略過

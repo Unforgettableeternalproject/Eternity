@@ -49,6 +49,8 @@ const FLAG = '(?!audit$)[^/]+';
  */
 export const LOBBY_ROUTES: readonly LobbyRoute[] = [
   { methods: ['GET'], pattern: /^\/api\/health$/ },
+  // 資產讀取用的短期 token（大廳編輯器顯示圖片與音檔）
+  { methods: ['GET'], pattern: /^\/api\/media-token$/ },
   // 主站內容（DELETE 皆為軟刪除）
   { methods: ['GET'], pattern: /^\/api\/root\/projects$/ },
   {

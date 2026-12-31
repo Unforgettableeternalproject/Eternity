@@ -16,6 +16,7 @@
  * - PUT  /api/uep/progress      — 寫入進度（observerEver 單向遞增，鏡射至 observer_ever 欄）
  */
 
+import { mediaTokenField } from './media-token';
 import type {
   ApiResponse,
   Env,
@@ -249,6 +250,7 @@ async function handleRegister(
         alias,
         observerEver: false,
         hasProgress: false,
+        ...(await mediaTokenField({ JWT_SECRET: jwtSecret })),
       },
     },
     201,
@@ -342,6 +344,7 @@ async function handleLogin(
         alias: row.alias,
         observerEver: row.observer_ever === 1,
         hasProgress: row.progress !== null,
+        ...(await mediaTokenField({ JWT_SECRET: jwtSecret })),
       },
     },
     200,
@@ -370,7 +373,11 @@ async function handleMe(
   if (!row) {
     return json({ ok: false, error: '帳號不存在或已停用' }, 401, cors);
   }
-  return json({ ok: true, data: publicUser(row) }, 200, cors);
+  return json(
+    { ok: true, data: { ...publicUser(row), ...(await mediaTokenField(env)) } },
+    200,
+    cors
+  );
 }
 
 // ===== 進度同步 =====

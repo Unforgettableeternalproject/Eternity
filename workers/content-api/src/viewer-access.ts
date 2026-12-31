@@ -61,16 +61,37 @@ export async function resolveViewer(
   return 'guest';
 }
 
+const RESTRICTION_TTL_MS = 60_000;
+let restrictionCache: { value: boolean; at: number } | null = null;
+
+/** 清掉 isolate 內的開關快取（測試用） */
+export function resetGuestRestrictionCache(): void {
+  restrictionCache = null;
+}
+
+/** 快取過期但讀取失敗時，仍以此模擬過期 */
+export function expireGuestRestrictionCache(): void {
+  if (restrictionCache) restrictionCache.at = 0;
+}
+
 /**
  * 只有 JSON 布林 `true` 視為開啟；缺列、值不是布林、或設定表尚未建立時視為關閉，
  * 讓原本不依賴這張表的請求照常回應。
  *
- * 其他讀取錯誤無法得知開關狀態，一律視為開啟：寧可暫時把訪客擋在外面，
- * 也不在開關其實已開啟時送出完整內容。
+ * 讀到的值在 isolate 內快取 60 秒，因此切換開關最多約 60 秒後才在所有
+ * 請求生效。讀取失敗時沿用上一次讀到的值；從未讀到過則回 null（無法得知）。
  */
-export async function isGuestRestrictionEnabled(
+export async function readGuestRestriction(
   db: D1Database
-): Promise<boolean> {
+): Promise<boolean | null> {
+  const now = Date.now();
+  if (restrictionCache && now - restrictionCache.at < RESTRICTION_TTL_MS) {
+    return restrictionCache.value;
+  }
+  const remember = (value: boolean) => {
+    restrictionCache = { value, at: now };
+    return value;
+  };
   let raw: string | undefined;
   try {
     const row = await db
@@ -80,20 +101,30 @@ export async function isGuestRestrictionEnabled(
   } catch (error) {
     if (error instanceof Error && /no such table/i.test(error.message)) {
       console.error('訪客限制的設定表不存在，視為關閉：', error);
-      return false;
+      return remember(false);
     }
-    console.error('讀取訪客限制開關失敗，視為開啟：', error);
-    return true;
+    console.error('讀取訪客限制開關失敗：', error);
+    return restrictionCache?.value ?? null;
   }
-  if (raw === undefined) return false;
+  if (raw === undefined) return remember(false);
   try {
     const value = JSON.parse(raw) as unknown;
-    if (typeof value === 'boolean') return value;
+    if (typeof value === 'boolean') return remember(value);
   } catch {
     // 落到下方一併記錄
   }
   console.error('訪客限制開關的值不是布林，視為關閉：', raw);
-  return false;
+  return remember(false);
+}
+
+/**
+ * 內容端點與寫入路徑用：無法得知開關狀態時視為開啟，寧可暫時把訪客擋在
+ * 外面，也不在開關其實已開啟時送出完整內容。
+ */
+export async function isGuestRestrictionEnabled(
+  db: D1Database
+): Promise<boolean> {
+  return (await readGuestRestriction(db)) ?? true;
 }
 
 /** 單一請求的讀取視圖 */

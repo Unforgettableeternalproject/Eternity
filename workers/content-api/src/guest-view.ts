@@ -4,7 +4,15 @@
  * 所有輸出欄位以白名單重建；內文清洗失敗或仍有殘留時整段不回。
  */
 
-import { createIdMasker, isGuestReadable } from './viewer-access';
+import {
+  createGuestContext,
+  type ConceptsGuestPage,
+  type GuestContext,
+} from './guest-context';
+import { isReadableRow, NO_GATES, type GuestGates } from './guest-readable';
+import { createIdMasker } from './viewer-access';
+import type { GuestFlags } from './guest-gate';
+import { guestImages, guestSpoilerLevel } from './guest-zones';
 import { isExcludedRow, isHiddenMeta, parseMetadata } from './visibility';
 import type { Env, PageRow } from './types';
 
@@ -18,8 +26,12 @@ function isDict(value: unknown): value is Dict {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function isReadableRow(row: PageRow): boolean {
-  return isGuestReadable(row, parseMetadata(row.metadata));
+export { isReadableRow, NO_GATES, type GuestGates };
+
+export async function readableConceptsIds(
+  context: GuestContext
+): Promise<ReadonlySet<string>> {
+  return new Set((await context.concepts()).keys());
 }
 
 // ===== 跨頁引用的解析 =====
@@ -66,9 +78,10 @@ function siteHostMatcher(allowedOrigins: string): (host: string) => boolean {
 
 export function guestRefsFromRows(
   rows: PageRow[],
-  allowedOrigins = ''
+  allowedOrigins = '',
+  gates: GuestGates = NO_GATES
 ): GuestRefs {
-  const readable = rows.filter(isReadableRow);
+  const readable = rows.filter((row) => isReadableRow(row, gates));
   const ids = new Set(readable.map((row) => row.id));
   const isSiteHost = siteHostMatcher(allowedOrigins);
   return {
@@ -101,7 +114,7 @@ export function guestRefsFromRows(
 }
 
 /** 所有區域的投影欄位；跨頁引用可能指向任何一區 */
-async function loadGuestRows(db: D1Database): Promise<PageRow[]> {
+export async function loadGuestRows(db: D1Database): Promise<PageRow[]> {
   const { results } = await db
     .prepare(
       `SELECT ${GUEST_ROW_COLS} FROM pages WHERE deleted_at IS NULL ORDER BY sort_order ASC, id ASC`
@@ -448,39 +461,61 @@ function pickScalars(source: Dict, keys: readonly string[]): Dict {
   return out;
 }
 
-/** 第一張圖恆隨畫廊開放；其餘帶任何鎖定設定的圖片不送出 */
-function publicImages(images: unknown[]): Dict[] {
-  const sorted = images
-    .filter(isDict)
-    .sort((a, b) => Number(a.sortOrder ?? 0) - Number(b.sortOrder ?? 0));
-  return sorted
-    .filter(
-      (image, index) =>
-        index === 0 ||
-        (!image.lockGate &&
-          !image.partialGate &&
-          (image.initialState === undefined ||
-            image.initialState === 'unlocked'))
-    )
-    .map((image) => ({
-      ...pickScalars(image, IMAGE_KEYS),
-      ...(isDict(image.animations) ? { animations: image.animations } : {}),
-    }));
+/** 條件通過的圖片才送出（第一張恆隨畫廊開放） */
+function publicImages(images: unknown[], flags: GuestFlags): Dict[] {
+  return guestImages(images, flags).map((image) => ({
+    ...pickScalars(image, IMAGE_KEYS),
+    ...(isDict(image.animations) ? { animations: image.animations } : {}),
+  }));
 }
 
-export function guestMetadata(meta: Dict, refs: GuestRefs): Dict {
+const NO_FLAGS: GuestFlags = new Set();
+
+/** 各劇透等級仍可送出的欄位以外全部剝除 */
+function applySpoilerLevel(out: Dict, meta: Dict, flags: GuestFlags): void {
+  if (!Array.isArray(meta.spoilerRevisions)) return;
+  const level = guestSpoilerLevel(meta, flags);
+  out.spoilerLevel = level;
+  if (level === 0) return;
+  delete out.appreciation;
+  delete out.hint;
+  delete out.description;
+  out.appreciationLocked =
+    typeof meta.appreciationLocked === 'string' ? meta.appreciationLocked : '';
+  if (level >= 2) {
+    delete out.subtitle;
+    // 前台在這個等級只顯示曲名、位元率與長度；格式欄以遮字呈現
+    if (isDict(out.audioMeta)) {
+      const audio = out.audioMeta;
+      out.audioMeta = {
+        ...pickScalars(audio, ['title', 'bitrate', 'duration']),
+        ...(audio.format ? { format: '???' } : {}),
+      };
+    }
+  }
+  if (level === 3) {
+    delete out.audioFile;
+    delete out.audioMeta;
+    delete out.coverImage;
+  }
+}
+
+export function guestMetadata(
+  meta: Dict,
+  refs: GuestRefs,
+  flags: GuestFlags = NO_FLAGS
+): Dict {
   const out = pickScalars(meta, SCALAR_KEYS);
   if (isDict(meta.audioMeta)) {
     out.audioMeta = pickScalars(meta.audioMeta, AUDIO_META_KEYS);
   }
-  if (
-    Array.isArray(meta.appreciation) &&
-    !meta.appreciationLocked &&
-    !meta.spoilerGate
-  ) {
+  if (Array.isArray(meta.appreciation)) {
     out.appreciation = meta.appreciation.filter((v) => typeof v === 'string');
   }
-  if (Array.isArray(meta.images)) out.images = publicImages(meta.images);
+  applySpoilerLevel(out, meta, flags);
+  if (Array.isArray(meta.images)) {
+    out.images = publicImages(meta.images, flags);
+  }
   if (Array.isArray(meta.subcategories)) {
     out.subcategories = meta.subcategories
       .filter(isDict)
@@ -522,7 +557,7 @@ interface ProjectedNode {
 /** 這些類型在前台不以節點呈現（子節點直接攤在原層） */
 const TRANSPARENT_TYPES = new Set(['page', 'homepage']);
 
-function buildSourceForest(rows: PageRow[]): SourceNode[] {
+function buildSourceForest(rows: PageRow[], gates: GuestGates): SourceNode[] {
   const nodes = new Map<string, SourceNode>();
   for (const row of rows) {
     if (isExcludedRow(row)) continue;
@@ -530,7 +565,7 @@ function buildSourceForest(rows: PageRow[]): SourceNode[] {
     nodes.set(row.id, {
       row,
       meta,
-      readable: isReadableRow(row),
+      readable: isReadableRow(row, gates),
       children: [],
     });
   }
@@ -620,9 +655,46 @@ function numberLevels(nodes: ProjectedNode[]): ProjectedNode[] {
   return nodes;
 }
 
+/** 只有清單裡真的有條目頁、歌曲或畫廊時才需要算旗標與條目可見性 */
+async function gatesFor(
+  rows: PageRow[],
+  context: GuestContext
+): Promise<GuestGates> {
+  const concepts = rows.some(
+    (row) => row.area === 'concepts' && row.page_type === 'type'
+  );
+  const zones = rows.some(
+    (row) => row.area === 'echoes' || row.area === 'visuals'
+  );
+  return {
+    concepts: concepts ? await readableConceptsIds(context) : NO_GATES.concepts,
+    flags: zones ? await context.flags() : NO_GATES.flags,
+  };
+}
+
+/** 條目頁的頁面說明不屬於任何條目，不送 */
+export function pageMetadata(
+  row: PageRow,
+  meta: Dict,
+  refs: GuestRefs,
+  flags: GuestFlags
+): Dict {
+  const out = guestMetadata(meta, refs, flags);
+  if (row.area === 'concepts' && row.page_type === 'type') {
+    delete out.description;
+    delete out.hint;
+    delete out.subtitle;
+  }
+  return out;
+}
+
 /** tree、list、單頁共用的投影 */
-function projectArea(rows: PageRow[], area: string): ProjectedNode[] {
-  const forest = buildSourceForest(rows);
+function projectArea(
+  rows: PageRow[],
+  area: string,
+  gates: GuestGates
+): ProjectedNode[] {
+  const forest = buildSourceForest(rows, gates);
   return numberLevels(
     area === 'history' ? projectTrimmed(forest) : projectAll(forest)
   );
@@ -674,10 +746,13 @@ async function publicParentId(
 export async function guestTree(
   rows: PageRow[],
   area: string,
-  env: Env
+  env: Env,
+  context: GuestContext = createGuestContext(env.CONTENT_DB)
 ): Promise<unknown[]> {
   const mask = await createIdMasker(env);
-  const refs = guestRefsFromRows(rows, env.ALLOWED_ORIGINS);
+  const gates = await gatesFor(rows, context);
+  const { flags } = gates;
+  const refs = guestRefsFromRows(rows, env.ALLOWED_ORIGINS, gates);
   const serialize = async (nodes: ProjectedNode[]): Promise<unknown[]> => {
     const out: unknown[] = [];
     for (const node of nodes) {
@@ -699,24 +774,26 @@ export async function guestTree(
         pageType: row.page_type,
         depth: row.depth,
         status: row.status,
-        metadata: guestMetadata(meta, refs),
+        metadata: pageMetadata(row, meta, refs, flags),
         updatedAt: row.updated_at,
         children: nested,
       });
     }
     return out;
   };
-  return serialize(projectArea(rows, area));
+  return serialize(projectArea(rows, area, gates));
 }
 
 export async function guestList(
   rows: PageRow[],
   area: string,
-  env: Env
+  env: Env,
+  context: GuestContext = createGuestContext(env.CONTENT_DB)
 ): Promise<unknown[]> {
   const mask = await createIdMasker(env);
-  const refs = guestRefsFromRows(rows, env.ALLOWED_ORIGINS);
-  const kept = indexById(projectArea(rows, area));
+  const gates = await gatesFor(rows, context);
+  const refs = guestRefsFromRows(rows, env.ALLOWED_ORIGINS, gates);
+  const kept = indexById(projectArea(rows, area, gates));
 
   const out: unknown[] = [];
   for (const row of rows) {
@@ -747,17 +824,96 @@ export async function guestList(
 
 // ===== 單頁 =====
 
-/** 呼叫端須先以 isGuestReadable 確認可讀 */
-export async function guestPage(row: PageRow, env: Env): Promise<unknown> {
+/** 條目頁只送攤平後的結構化區塊；頁面上不屬於任何條目的文字不送 */
+async function conceptsContent(
+  page: ConceptsGuestPage,
+  refs: GuestRefs
+): Promise<unknown[]> {
+  for (const holder of page.flat.htmlHolders) {
+    holder.content_html = await sanitizeGuestHtml(holder.content_html, refs);
+  }
+  return [
+    {
+      id: page.block.id,
+      type: page.block.type,
+      content: JSON.stringify(page.flat.data),
+      attrs: {},
+    },
+  ];
+}
+
+/** 歌曲有劇透鏈、畫廊有圖片條件時，送出的內容才隨旗標改變 */
+function dependsOnFlags(area: string, meta: Dict): boolean {
+  if (area === 'echoes') return Array.isArray(meta.spoilerRevisions);
+  return (
+    area === 'visuals' &&
+    Array.isArray(meta.images) &&
+    meta.images.some(
+      (image) =>
+        isDict(image) &&
+        !!(image.lockGate || image.partialGate || image.initialState)
+    )
+  );
+}
+
+/** 單頁回應中隨內容而異的部分；公開資產引用也由這裡抽取 */
+export async function guestPageBody(
+  row: PageRow,
+  context: GuestContext,
+  refs: GuestRefs
+): Promise<{ content: unknown[]; metadata: Dict }> {
   const meta = parseMetadata(row.metadata) ?? {};
-  const rows = await loadGuestRows(env.CONTENT_DB);
-  const refs = guestRefsFromRows(rows, env.ALLOWED_ORIGINS);
+  const flags = dependsOnFlags(row.area, meta)
+    ? await context.flags()
+    : NO_FLAGS;
+  const metadata = pageMetadata(row, meta, refs, flags);
+  if (row.area === 'concepts' && row.page_type === 'type') {
+    const page = (await context.concepts()).get(row.id);
+    return {
+      content: page ? await conceptsContent(page, refs) : [],
+      metadata,
+    };
+  }
+  // 歌曲未降到最低等級前，頁面內文不送
+  const sealed = row.area === 'echoes' && guestSpoilerLevel(meta, flags) > 0;
+  return {
+    content: sealed ? [] : await sanitizeGuestContent(row.content, refs),
+    metadata,
+  };
+}
+
+/** 呼叫端須先以 isReadableRow 確認可讀 */
+export async function guestPage(
+  row: PageRow,
+  env: Env,
+  context: GuestContext = createGuestContext(env.CONTENT_DB),
+  preloadedRows?: PageRow[]
+): Promise<{ content: unknown[]; metadata: Dict } & Dict> {
+  const meta = parseMetadata(row.metadata) ?? {};
+  const rows = preloadedRows ?? (await loadGuestRows(env.CONTENT_DB));
+  // 只在本頁屬於該區或提到該區頁面時才算，避免每個單頁請求都攤平全部條目
+  const mentions = (zone: string) =>
+    row.area === zone ||
+    row.content.includes(zone) ||
+    row.metadata.includes(zone);
+  const gates: GuestGates = {
+    concepts: mentions('concepts')
+      ? await readableConceptsIds(context)
+      : NO_GATES.concepts,
+    flags:
+      mentions('echoes') || row.area === 'visuals'
+        ? await context.flags()
+        : NO_GATES.flags,
+  };
+  const refs = guestRefsFromRows(rows, env.ALLOWED_ORIGINS, gates);
   const projected = indexById(
     projectArea(
       rows.filter((item) => item.area === row.area),
-      row.area
+      row.area,
+      gates
     )
   );
+  const body = await guestPageBody(row, context, refs);
 
   const parent = rows.find((item) => item.id === row.parent_id);
   const parentId = parent
@@ -771,11 +927,11 @@ export async function guestPage(row: PageRow, env: Env): Promise<unknown> {
     slug: row.slug,
     // 不在投影內（掛在非公開隱藏容器下）時沒有同層可言
     sortOrder: projected.get(row.id)?.order ?? 0,
-    content: await sanitizeGuestContent(row.content, refs),
+    content: body.content,
     sourceFile: null,
     baseContentHash: null,
     status: row.status,
-    metadata: guestMetadata(meta, refs),
+    metadata: body.metadata,
     parentId,
     depth: row.depth,
     pageType: row.page_type,

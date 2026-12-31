@@ -114,11 +114,30 @@ import {
   guestPage,
   guestRefsFromRows,
   guestTree,
+  isReadableRow,
   loadGuestRefs,
+  readableConceptsIds,
 } from './guest-view';
+import { serveAsset } from './asset-serving';
+import { handleServiceMediaToken, mediaTokenField } from './media-token';
+import {
+  purgeOrphanRefs,
+  refreshHomepageRefs,
+  dependentsMark,
+  refreshPublicRefs,
+  withStaleFlag,
+} from './public-refs';
+import { createGuestContext, guestConceptsIndex } from './guest-context';
+import {
+  guestGalleryById,
+  guestGalleryByKey,
+  guestGalleryByStory,
+  guestSongById,
+  guestSongByKey,
+  guestZoneIndex,
+} from './guest-zones';
 import {
   accessResponse,
-  isGuestReadable,
   loginRequiredResponse,
   resolveAccess,
   type ViewerAccess,
@@ -1080,7 +1099,9 @@ async function importPages(
   body: { pages: ImportPageRequest[]; sourceCommit?: string },
   db: D1Database,
   cors: Record<string, string>,
-  versionActor: string
+  versionActor: string,
+  /** 收集只改了 metadata 標記的頁面 id */
+  touched: string[] = []
 ): Promise<Response> {
   const now = new Date().toISOString();
   const imported: string[] = [];
@@ -1186,6 +1207,7 @@ async function importPages(
             )
             .bind(page.contentHash, now, page.id)
         );
+        touched.push(page.id);
       }
       skipped.push(page.id);
     }
@@ -1585,6 +1607,7 @@ async function handleLogin(
         username: row.username,
         role: row.role,
         display_name: row.display_name,
+        ...(await mediaTokenField({ JWT_SECRET: jwtSecret })),
       },
     },
     200,
@@ -1620,6 +1643,10 @@ async function handleMe(
         username: payload.sub,
         role: payload.role,
         display_name: payload.display_name,
+        // 讀者 JWT 也驗得過這個端點，但讀者的 token 要經帳號狀態檢查才發
+        ...(payload.role === 'reader'
+          ? {}
+          : await mediaTokenField({ JWT_SECRET: jwtSecret })),
       },
     },
     200,
@@ -1846,7 +1873,9 @@ async function renameAsset(
   body: { oldKey: string; newKey: string },
   bucket: R2Bucket,
   db: D1Database,
-  cors: Record<string, string>
+  cors: Record<string, string>,
+  /** 收集內容被改寫的頁面 id */
+  rewritten: string[]
 ): Promise<Response> {
   const { oldKey, newKey } = body;
   if (!oldKey || !newKey) {
@@ -1909,6 +1938,7 @@ async function renameAsset(
       )
       .bind(content, metadata, row.id)
       .run();
+    rewritten.push(row.id);
   }
 
   // 互聯索引（history_interlink_index／interlink_keys）只存錨點與 key，
@@ -2002,6 +2032,8 @@ async function runScheduledMaintenance(env: Env): Promise<void> {
   if (purged > 0) {
     log.push(`清理 ${purged} 筆過期軟刪除`);
   }
+
+  await purgeOrphanRefs(db);
 
   // ── 2b. 清理沒有對應頁面的版本紀錄 ──
   try {
@@ -2109,6 +2141,29 @@ export default {
       );
     }
 
+    if (path === '/api/media-token' && request.method === 'GET') {
+      return handleServiceMediaToken(request, env, cors);
+    }
+
+    // 寫入成功後重建變更頁的公開資產引用
+    const refreshing = async (
+      write: () => Promise<Response>,
+      pageIds: () => string[] | Promise<string[]>
+    ): Promise<Response> => {
+      const before = await dependentsMark(env);
+      const result = await write();
+      if (!result.ok) return result;
+      return withStaleFlag(
+        result,
+        await refreshPublicRefs(env, await pageIds(), before)
+      );
+    };
+    const upsertAndRefresh: typeof upsertPage = (area, slug, ...rest) =>
+      refreshing(
+        () => upsertPage(area, slug, ...rest),
+        () => [`${area}/${slug}`]
+      );
+
     // ---- 媒體庫路由（JWT 保護，在 isWriteMethod guard 之前） ----
 
     // GET /api/assets — 列出所有資產
@@ -2202,7 +2257,12 @@ export default {
         return jsonResponse({ ok: false, error: 'Unauthorized' }, 401, cors);
       }
       const body = (await request.json()) as { oldKey: string; newKey: string };
-      return renameAsset(body, env.ASSETS_BUCKET, env.CONTENT_DB, cors);
+      const rewritten: string[] = [];
+      return refreshing(
+        () =>
+          renameAsset(body, env.ASSETS_BUCKET, env.CONTENT_DB, cors, rewritten),
+        () => rewritten
+      );
     }
 
     // DELETE /api/assets/:key — 單筆刪除（JWT 保護，與批次刪除一致）
@@ -2229,7 +2289,7 @@ export default {
       request,
       env,
       cors,
-      { upsertPage }
+      { upsertPage: upsertAndRefresh }
     );
     if (versionResponse) return versionResponse;
 
@@ -2265,7 +2325,29 @@ export default {
         sourceCommit?: string;
       };
       const { actor } = await resolveVersionActor(request, env);
-      return importPages(body, env.CONTENT_DB, cors, actor);
+      const touched: string[] = [];
+      let response: Response | undefined;
+      return refreshing(
+        async () =>
+          (response = await importPages(
+            body,
+            env.CONTENT_DB,
+            cors,
+            actor,
+            touched
+          )),
+        // 只有實際寫入的頁面需要重建
+        async () => {
+          const { data } = (await response!.clone().json()) as {
+            data: { details: { imported: string[]; updated: string[] } };
+          };
+          return [
+            ...data.details.imported,
+            ...data.details.updated,
+            ...touched,
+          ];
+        }
+      );
     }
 
     if (path === '/api/content/sync/status' && request.method === 'GET') {
@@ -2305,6 +2387,9 @@ export default {
       // 不區分管理員：這是首頁的公開動態，對誰都是同一份清單。
       // 訪客限制開啟時，訪客只列得到公開頁。
       const access = await resolveAccess(request, env, url);
+      const flags = access.restricted
+        ? await createGuestContext(env.CONTENT_DB).flags()
+        : new Set<string>();
       const rows = (
         (
           await env.CONTENT_DB.prepare(
@@ -2322,7 +2407,7 @@ export default {
           (r) =>
             isPubliclyListed(r) &&
             (!access.restricted ||
-              isGuestReadable(r, parseMetadata(r.metadata)))
+              isReadableRow(r, { concepts: new Set(), flags }))
         )
         .slice(0, limit);
       const items = rows.map((r) => ({
@@ -2334,7 +2419,8 @@ export default {
         metadata: access.restricted
           ? guestMetadata(
               parseMetadata(r.metadata) ?? {},
-              guestRefsFromRows([])
+              guestRefsFromRows([]),
+              flags
             )
           : JSON.parse(r.metadata || '{}'),
         updatedAt: r.updated_at,
@@ -2397,70 +2483,15 @@ export default {
     // ---- 圖片資源路由 (R2) ----
     const assetMatch = path.match(/^\/api\/assets\/(.+)$/);
     if (assetMatch) {
-      const key = decodeURIComponent(assetMatch[1]);
-
-      if (request.method === 'GET') {
-        // 解析 Range header 以支援音訊 seek（瀏覽器 <audio> 需要 206 Partial Content）
-        const rangeHeader = request.headers.get('Range');
-        const obj = await env.ASSETS_BUCKET.get(
-          key,
-          rangeHeader
-            ? {
-                range: request.headers,
-              }
-            : undefined
-        );
-        if (!obj) {
-          return jsonResponse({ ok: false, error: 'Not found' }, 404, cors);
-        }
-        const headers = new Headers(cors);
-        headers.set(
-          'Content-Type',
-          obj.httpMetadata?.contentType || 'application/octet-stream'
-        );
-        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
-        headers.set('Accept-Ranges', 'bytes');
-        // R2 有處理 Range 時會在 obj.range 回傳實際範圍
-        if (rangeHeader && obj.range) {
-          const r = obj.range;
-          const offset = 'offset' in r ? (r.offset ?? 0) : 0;
-          const length = 'length' in r ? r.length : undefined;
-          const suffix = 'suffix' in r ? r.suffix : undefined;
-          let start: number;
-          let end: number;
-          if (suffix != null) {
-            start = obj.size - suffix;
-            end = obj.size - 1;
-          } else if (length != null) {
-            start = offset;
-            end = offset + length - 1;
-          } else {
-            start = offset;
-            end = obj.size - 1;
-          }
-          const contentLength = end - start + 1;
-          headers.set('Content-Length', String(contentLength));
-          headers.set('Content-Range', `bytes ${start}-${end}/${obj.size}`);
-          return new Response(obj.body, { status: 206, headers });
-        }
-        headers.set('Content-Length', String(obj.size));
-        return new Response(obj.body, { headers });
+      let key: string | null = null;
+      try {
+        key = decodeURIComponent(assetMatch[1]);
+      } catch {
+        // 不合法的百分號編碼：視為不存在的檔案
       }
 
-      if (request.method === 'HEAD') {
-        const obj = await env.ASSETS_BUCKET.head(key);
-        if (!obj) {
-          return jsonResponse({ ok: false, error: 'Not found' }, 404, cors);
-        }
-        const headers = new Headers(cors);
-        headers.set(
-          'Content-Type',
-          obj.httpMetadata?.contentType || 'application/octet-stream'
-        );
-        headers.set('Content-Length', String(obj.size));
-        headers.set('Accept-Ranges', 'bytes');
-        headers.set('Cache-Control', 'public, max-age=31536000, immutable');
-        return new Response(null, { headers });
+      if (request.method === 'GET' || request.method === 'HEAD') {
+        return serveAsset(request, env, url, key, cors);
       }
 
       // DELETE 已由上方 assetDeleteMatch（帶 JWT 驗證）處理，這裡不重複
@@ -2534,14 +2565,16 @@ export default {
     // contentMatch regex 當成 area=concepts, slug=entity-index 吃掉）。
     // 公開 GET（與內容讀取端點同級），CDN 短快取。
     if (path === '/api/concepts/entity-index' && request.method === 'GET') {
-      const admin = await isAdminViewer(request, env);
-      const entries = await buildConceptsEntityIndex(env.CONTENT_DB, {
-        publicView: !admin,
-      });
-      return viewerJsonResponse(
+      const access = await resolveAccess(request, env, url);
+      const entries = access.restricted
+        ? await guestConceptsIndex(createGuestContext(env.CONTENT_DB))
+        : await buildConceptsEntityIndex(env.CONTENT_DB, {
+            publicView: !access.privileged,
+          });
+      return contentResponse(
         { ok: true, data: { entries, generatedAt: new Date().toISOString() } },
         cors,
-        admin
+        access
       );
     }
 
@@ -2955,6 +2988,7 @@ export default {
         if (!dryRun) {
           await seedBaselineVersionsSafe(env.CONTENT_DB, renamedPageIds);
         }
+        const before = dryRun ? null : await dependentsMark(env);
         const written = dryRun
           ? 0
           : await applyFlagRename(env.CONTENT_DB, plan, from, to);
@@ -2966,20 +3000,23 @@ export default {
           });
         }
 
-        return jsonResponse(
-          {
-            ok: true,
-            data: {
-              from,
-              to,
-              dryRun,
-              pages: plan.pages,
-              totalHits: plan.totalHits,
-              written,
+        return withStaleFlag(
+          jsonResponse(
+            {
+              ok: true,
+              data: {
+                from,
+                to,
+                dryRun,
+                pages: plan.pages,
+                totalHits: plan.totalHits,
+                written,
+              },
             },
-          },
-          200,
-          cors
+            200,
+            cors
+          ),
+          await refreshPublicRefs(env, dryRun ? [] : renamedPageIds, before)
         );
       }
 
@@ -3042,15 +3079,21 @@ export default {
       // 每筆帶 `hidden` 旗標，消費端自行決定要不要納入（數候選時排除、
       // 驗證明確指向時接受）。id 本來就能從公開的 /tree 端點列舉，
       // 不構成新的洩漏面。
-      const admin = await isAdminViewer(request, env);
-      const entries = await buildEchoesEntityIndex(env.CONTENT_DB, {
-        includeHidden: true,
-        publicView: !admin,
-      });
-      return viewerJsonResponse(
+      const access = await resolveAccess(request, env, url);
+      const entries = access.restricted
+        ? await guestZoneIndex(
+            env.CONTENT_DB,
+            'echoes',
+            await createGuestContext(env.CONTENT_DB).flags()
+          )
+        : await buildEchoesEntityIndex(env.CONTENT_DB, {
+            includeHidden: true,
+            publicView: !access.privileged,
+          });
+      return contentResponse(
         { ok: true, data: { entries, generatedAt: new Date().toISOString() } },
         cors,
-        admin
+        access
       );
     }
 
@@ -3075,14 +3118,21 @@ export default {
           cors
         );
       }
-      const admin = await isAdminViewer(request, env);
-      const song = await findEntitySong(env.CONTENT_DB, key, keyType, {
-        publicView: !admin,
-      });
-      return viewerJsonResponse(
+      const access = await resolveAccess(request, env, url);
+      const song = access.restricted
+        ? await guestSongByKey(
+            env.CONTENT_DB,
+            key,
+            keyType,
+            await createGuestContext(env.CONTENT_DB).flags()
+          )
+        : await findEntitySong(env.CONTENT_DB, key, keyType, {
+            publicView: !access.privileged,
+          });
+      return contentResponse(
         { ok: true, data: song ? { found: true, song } : { found: false } },
         cors,
-        admin
+        access
       );
     }
 
@@ -3096,14 +3146,20 @@ export default {
           cors
         );
       }
-      const admin = await isAdminViewer(request, env);
-      const song = await findSongById(env.CONTENT_DB, id, {
-        publicView: !admin,
-      });
-      return viewerJsonResponse(
+      const access = await resolveAccess(request, env, url);
+      const song = access.restricted
+        ? await guestSongById(
+            env.CONTENT_DB,
+            id,
+            createGuestContext(env.CONTENT_DB).flags
+          )
+        : await findSongById(env.CONTENT_DB, id, {
+            publicView: !access.privileged,
+          });
+      return contentResponse(
         { ok: true, data: song ? { found: true, song } : { found: false } },
         cors,
-        admin
+        access
       );
     }
 
@@ -3115,15 +3171,21 @@ export default {
       // 每筆帶 `hidden` 旗標，消費端自行決定要不要納入（數候選時排除、
       // 驗證明確指向時接受）。id 本來就能從公開的 /tree 端點列舉，
       // 不構成新的洩漏面。
-      const admin = await isAdminViewer(request, env);
-      const entries = await buildVisualsEntityIndex(env.CONTENT_DB, {
-        includeHidden: true,
-        publicView: !admin,
-      });
-      return viewerJsonResponse(
+      const access = await resolveAccess(request, env, url);
+      const entries = access.restricted
+        ? await guestZoneIndex(
+            env.CONTENT_DB,
+            'visuals',
+            await createGuestContext(env.CONTENT_DB).flags()
+          )
+        : await buildVisualsEntityIndex(env.CONTENT_DB, {
+            includeHidden: true,
+            publicView: !access.privileged,
+          });
+      return contentResponse(
         { ok: true, data: { entries, generatedAt: new Date().toISOString() } },
         cors,
-        admin
+        access
       );
     }
 
@@ -3146,17 +3208,24 @@ export default {
           cors
         );
       }
-      const admin = await isAdminViewer(request, env);
-      const gallery = await findEntityGallery(env.CONTENT_DB, key, keyType, {
-        publicView: !admin,
-      });
-      return viewerJsonResponse(
+      const access = await resolveAccess(request, env, url);
+      const gallery = access.restricted
+        ? await guestGalleryByKey(
+            env.CONTENT_DB,
+            key,
+            keyType,
+            createGuestContext(env.CONTENT_DB).flags
+          )
+        : await findEntityGallery(env.CONTENT_DB, key, keyType, {
+            publicView: !access.privileged,
+          });
+      return contentResponse(
         {
           ok: true,
           data: gallery ? { found: true, gallery } : { found: false },
         },
         cors,
-        admin
+        access
       );
     }
 
@@ -3172,18 +3241,23 @@ export default {
           cors
         );
       }
-      const admin = await isAdminViewer(request, env);
-      const lookup = { publicView: !admin };
-      const gallery = id
-        ? await findGalleryById(env.CONTENT_DB, id, lookup)
-        : await findGalleryByStoryKey(env.CONTENT_DB, story, lookup);
-      return viewerJsonResponse(
+      const access = await resolveAccess(request, env, url);
+      const lookup = { publicView: !access.privileged };
+      const flags = createGuestContext(env.CONTENT_DB).flags;
+      const gallery = access.restricted
+        ? id
+          ? await guestGalleryById(env.CONTENT_DB, id, flags)
+          : await guestGalleryByStory(env.CONTENT_DB, story, flags)
+        : id
+          ? await findGalleryById(env.CONTENT_DB, id, lookup)
+          : await findGalleryByStoryKey(env.CONTENT_DB, story, lookup);
+      return contentResponse(
         {
           ok: true,
           data: gallery ? { found: true, gallery } : { found: false },
         },
         cors,
-        admin
+        access
       );
     }
 
@@ -3197,13 +3271,17 @@ export default {
     if (metadataPatchMatch && request.method === 'PATCH') {
       const [, patchArea, patchSlug] = metadataPatchMatch;
       const { actor } = await resolveVersionActor(request, env);
-      return patchPageMetadata(
-        patchArea,
-        patchSlug,
-        request,
-        env.CONTENT_DB,
-        cors,
-        actor
+      return refreshing(
+        () =>
+          patchPageMetadata(
+            patchArea,
+            patchSlug,
+            request,
+            env.CONTENT_DB,
+            cors,
+            actor
+          ),
+        () => [`${patchArea}/${patchSlug}`]
       );
     }
 
@@ -3255,7 +3333,16 @@ export default {
         )
           .bind(id)
           .first<PageRow>();
-        if (!meta || !isGuestReadable(meta, parseMetadata(meta.metadata))) {
+        // 條目頁與歌曲的可讀性要看內容；不論頁面存在與否都先算，工作量一致
+        const context = createGuestContext(env.CONTENT_DB);
+        const gates = {
+          concepts:
+            area === 'concepts'
+              ? await readableConceptsIds(context)
+              : new Set<string>(),
+          flags: area === 'echoes' ? await context.flags() : new Set<string>(),
+        };
+        if (!meta || !isReadableRow(meta, gates)) {
           return loginRequiredResponse(cors);
         }
         const row = await env.CONTENT_DB.prepare(
@@ -3264,7 +3351,7 @@ export default {
           .bind(id)
           .first<PageRow>();
         if (!row) return loginRequiredResponse(cors);
-        return accessResponse(await guestPage(row, env), access, cors);
+        return accessResponse(await guestPage(row, env, context), access, cors);
       }
 
       if (!slug) {
@@ -3292,10 +3379,20 @@ export default {
         case 'PUT': {
           const body = (await request.json()) as UpsertPageRequest;
           const versionWho = await resolveVersionActor(request, env);
-          return upsertPage(area, slug, body, env.CONTENT_DB, cors, versionWho);
+          return upsertAndRefresh(
+            area,
+            slug,
+            body,
+            env.CONTENT_DB,
+            cors,
+            versionWho
+          );
         }
         case 'DELETE':
-          return deletePage(area, slug, env.CONTENT_DB, cors);
+          return refreshing(
+            () => deletePage(area, slug, env.CONTENT_DB, cors),
+            () => [`${area}/${slug}`]
+          );
         default:
           return jsonResponse(
             { ok: false, error: 'Method not allowed' },
@@ -3356,13 +3453,16 @@ export default {
         .bind(sectionId, JSON.stringify(body.content), now)
         .run();
 
-      return jsonResponse(
-        {
-          ok: true,
-          data: { sectionId, content: body.content, updatedAt: now },
-        },
-        200,
-        cors
+      return withStaleFlag(
+        jsonResponse(
+          {
+            ok: true,
+            data: { sectionId, content: body.content, updatedAt: now },
+          },
+          200,
+          cors
+        ),
+        await refreshHomepageRefs(env)
       );
     }
 

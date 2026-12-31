@@ -1,0 +1,348 @@
+/**
+ * 公開資產引用（`public_asset_refs`）：訪客看得到的頁面用到哪些檔案。
+ *
+ * 引用一律從「訪客實際會收到的回應」抽取。表裡查不到的 key 視為非公開。
+ *
+ * 保證的分工：
+ * - 收回：資料庫 trigger（migration 0036）在資料變更的同一個語句內刪掉相關
+ *   owner 的列，因此之後任何一步失敗都只會少放行。
+ * - 重建：本模組。同一 owner 的刪除與寫入在同一個 batch，且只有在讀取後
+ *   沒有新的失效（generation 未變）時才寫入。
+ *
+ * 寫入路徑只重建變更的那幾頁；相依頁面由 backfill 補齊。
+ */
+
+import { collectAssetRefs } from './assets';
+import { createGuestContext } from './guest-context';
+import {
+  guestPageBody,
+  guestRefsFromRows,
+  isReadableRow,
+  NO_GATES,
+  readableConceptsIds,
+} from './guest-view';
+import type { Env, PageRow } from './types';
+import { isGuestRestrictionEnabled } from './viewer-access';
+
+/** 站台首頁的 owner 鍵；頁面 id 一律是 `area/slug`，不會重疊 */
+export const HOMEPAGE_OWNER = 'site:homepage';
+
+/** 單一寫入請求最多就地重建幾頁 */
+const INLINE_LIMIT = 5;
+const CHUNK = 90;
+/** 每列兩個參數，另留一個給 generation */
+const INSERT_ROWS = 45;
+
+/** 可能持有引用的頁面：訪客有機會讀到，且內容或 metadata 提到資產 */
+const CANDIDATE = `deleted_at IS NULL
+  AND (is_public = 1 OR slug = 'homepage'
+    OR (area = 'storage' AND (slug = 'changelog' OR slug LIKE 'changelog/%'))
+    OR (area = 'concepts' AND page_type = 'type'))
+  AND (instr(content, 'images') > 0 OR instr(content, 'audio') > 0
+    OR instr(content, 'files') > 0 OR instr(metadata, 'images') > 0
+    OR instr(metadata, 'audio') > 0 OR instr(metadata, 'files') > 0)`;
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) {
+    out.push(items.slice(i, i + size));
+  }
+  return out;
+}
+
+const marks = (items: unknown[]) => items.map(() => '?').join(', ');
+
+/** 路由用資產端點同一套解碼後的 key；裸 key 含百分號編碼時兩種都收 */
+function assetKeys(snapshot: {
+  content: unknown;
+  metadata: unknown;
+}): string[] {
+  const keys = new Set<string>();
+  for (const ref of collectAssetRefs(snapshot)) {
+    keys.add(ref.key);
+    if (ref.literal) keys.add(ref.literal);
+  }
+  return [...keys];
+}
+
+async function homepageRefs(db: D1Database): Promise<Array<[string, string]>> {
+  const { results } = await db
+    .prepare('SELECT content FROM site_homepage')
+    .all<{ content: string }>();
+  const keys = new Set<string>();
+  for (const row of results || []) {
+    let content: unknown;
+    try {
+      content = JSON.parse(row.content);
+    } catch {
+      continue;
+    }
+    for (const key of assetKeys({ content, metadata: null })) keys.add(key);
+  }
+  return [...keys].map((key) => [HOMEPAGE_OWNER, key]);
+}
+
+async function generation(db: D1Database): Promise<number> {
+  const row = await db
+    .prepare('SELECT generation FROM public_refs_state WHERE id = 1')
+    .first<{ generation: number }>();
+  if (!row) throw new Error('public_refs_state 缺少狀態列');
+  return row.generation;
+}
+
+interface RebuildResult {
+  refs: number;
+  /** 期間有新的失效時為 false：舊列已刪、新列未寫入 */
+  applied: boolean;
+}
+
+/** 重算指定 owner */
+async function rebuildOwners(
+  env: Env,
+  owners: string[]
+): Promise<RebuildResult> {
+  const db = env.CONTENT_DB;
+  const unique = [...new Set(owners)];
+  if (unique.length === 0) return { refs: 0, applied: true };
+  const seen = await generation(db);
+
+  const context = createGuestContext(db);
+  const refs = guestRefsFromRows([], env.ALLOWED_ORIGINS);
+  const found: Array<[string, string]> = unique.includes(HOMEPAGE_OWNER)
+    ? await homepageRefs(db)
+    : [];
+
+  const pageIds = unique.filter((id) => id !== HOMEPAGE_OWNER);
+  for (const slice of chunks(pageIds, CHUNK)) {
+    const { results } = await db
+      .prepare(
+        `SELECT * FROM pages WHERE deleted_at IS NULL AND id IN (${marks(slice)})`
+      )
+      .bind(...slice)
+      .all<PageRow>();
+    for (const row of results || []) {
+      const gates = {
+        concepts:
+          row.area === 'concepts' && row.page_type === 'type'
+            ? await readableConceptsIds(context)
+            : NO_GATES.concepts,
+        flags:
+          row.area === 'echoes' && row.metadata.includes('spoilerRevisions')
+            ? await context.flags()
+            : NO_GATES.flags,
+      };
+      if (!isReadableRow(row, gates)) continue;
+      const body = await guestPageBody(row, context, refs);
+      for (const key of assetKeys(body)) found.push([row.id, key]);
+    }
+  }
+
+  const statements = [
+    ...chunks(unique, CHUNK).map((slice) =>
+      db
+        .prepare(
+          `DELETE FROM public_asset_refs WHERE owner_id IN (${marks(slice)})`
+        )
+        .bind(...slice)
+    ),
+    ...chunks(found, INSERT_ROWS).map((slice) =>
+      db
+        .prepare(
+          `INSERT OR IGNORE INTO public_asset_refs (owner_id, asset_key)
+           SELECT column1, column2
+           FROM (VALUES ${slice.map(() => '(?, ?)').join(', ')})
+           WHERE (SELECT generation FROM public_refs_state WHERE id = 1) = ?`
+        )
+        .bind(...slice.flat(), seen)
+    ),
+    db.prepare('SELECT generation FROM public_refs_state WHERE id = 1'),
+  ];
+  const results = await db.batch<{ generation: number }>(statements);
+  const applied = results[results.length - 1].results[0]?.generation === seen;
+  return { refs: applied ? found.length : 0, applied };
+}
+
+/**
+ * 寫入前取得相依收回的計數，交給 `refreshPublicRefs` 比對。限制關閉或讀不到
+ * 時回 null。
+ */
+export async function dependentsMark(env: Env): Promise<number | null> {
+  if (!(await isGuestRestrictionEnabled(env.CONTENT_DB))) return null;
+  try {
+    const row = await env.CONTENT_DB.prepare(
+      'SELECT dependents FROM public_refs_state WHERE id = 1'
+    ).first<{ dependents: number }>();
+    return row?.dependents ?? null;
+  } catch (error) {
+    console.error('讀取引用狀態失敗：', error);
+    return null;
+  }
+}
+
+/**
+ * 頁面寫入、刪除或公開狀態變更後呼叫。限制關閉時不做任何事（trigger 已
+ * 收回過期的列，啟用前由 backfill 建立）。
+ *
+ * 回傳 true 表示還有 owner 的引用被收回而尚未重建，需要跑 backfill。哪些
+ * 寫入會收回相依頁面由 trigger 決定，這裡只比對 `before`（寫入前的
+ * `dependentsMark`）。寫入本身已經成功，這裡失敗不往外拋。
+ */
+export async function refreshPublicRefs(
+  env: Env,
+  changedIds: string[],
+  before: number | null
+): Promise<boolean> {
+  if (changedIds.length === 0) return false;
+  if (!(await isGuestRestrictionEnabled(env.CONTENT_DB))) return false;
+  try {
+    const stale =
+      changedIds.length > INLINE_LIMIT ||
+      before === null ||
+      (await dependentsMark(env)) !== before;
+    const { applied } = await rebuildOwners(
+      env,
+      changedIds.slice(0, INLINE_LIMIT)
+    );
+    return stale || !applied;
+  } catch (error) {
+    console.error('公開資產引用重建失敗（受影響的檔案暫不公開）：', error);
+    return true;
+  }
+}
+
+export async function refreshHomepageRefs(env: Env): Promise<boolean> {
+  if (!(await isGuestRestrictionEnabled(env.CONTENT_DB))) return false;
+  try {
+    return !(await rebuildOwners(env, [HOMEPAGE_OWNER])).applied;
+  } catch (error) {
+    console.error('首頁資產引用重建失敗：', error);
+    return true;
+  }
+}
+
+/** 在成功的寫入回應上標記「引用需要 backfill」 */
+export async function withStaleFlag(
+  response: Response,
+  stale: boolean
+): Promise<Response> {
+  if (!stale || !response.ok) return response;
+  const body = (await response.json()) as Record<string, unknown>;
+  return new Response(JSON.stringify({ ...body, publicRefsStale: true }), {
+    status: response.status,
+    headers: response.headers,
+  });
+}
+
+/** 清掉已不存在或已刪除頁面留下的列 */
+export async function purgeOrphanRefs(db: D1Database): Promise<void> {
+  try {
+    await db
+      .prepare(
+        `DELETE FROM public_asset_refs
+         WHERE owner_id <> ? AND owner_id NOT IN
+           (SELECT id FROM pages WHERE deleted_at IS NULL)`
+      )
+      .bind(HOMEPAGE_OWNER)
+      .run();
+  } catch (error) {
+    console.error('清理孤兒資產引用失敗：', error);
+  }
+}
+
+export interface BackfillOptions {
+  /** 上一批回傳的值；首批不帶 */
+  cursor: string | null;
+  limit: number;
+  /** 只處理某一區 */
+  area: string | null;
+  /** 只處理目前沒有任何引用的 owner */
+  onlyMissing: boolean;
+}
+
+export interface BackfillResult {
+  processed: number;
+  refs: number;
+  cursor: string | null;
+  done: boolean;
+  /** 期間有寫入使本批作廢，帶同一個 cursor 再呼叫一次 */
+  retry?: true;
+  /** 本輪期間有寫入收回過引用，回傳的 cursor 會再跑一輪補缺 */
+  restarted?: true;
+}
+
+/** cursor 記本輪起點的 generation、是否只補缺、上一批最後的頁面 id */
+const CURSOR = /^(\d+)\|([01])\|(.*)$/s;
+
+/**
+ * 重建的一批；呼叫端持續帶回 `cursor` 直到 `done`。首批另清掉不可能持有
+ * 引用的 owner，未指定區域時一併處理站台首頁。重複執行結果相同。
+ *
+ * 跨批次期間的寫入可能收回已處理頁面的引用，因此最後一批若發現 generation
+ * 與起點不同，回傳只補缺的新一輪而不是 `done`。
+ */
+export async function backfillPublicRefs(
+  env: Env,
+  { cursor, limit, area, onlyMissing }: BackfillOptions
+): Promise<BackfillResult> {
+  const db = env.CONTENT_DB;
+  const parsed = cursor ? CURSOR.exec(cursor) : null;
+  const started = parsed ? Number(parsed[1]) : await generation(db);
+  const missing = parsed ? parsed[2] === '1' : onlyMissing;
+  const after = parsed ? parsed[3] : '';
+  const encode = (at: number, only: boolean, last: string) =>
+    `${at}|${only ? 1 : 0}|${last}`;
+
+  if (!after) {
+    await db
+      .prepare(
+        `DELETE FROM public_asset_refs
+         WHERE owner_id <> ? AND owner_id NOT IN
+           (SELECT id FROM pages WHERE ${CANDIDATE})`
+      )
+      .bind(HOMEPAGE_OWNER)
+      .run();
+  }
+  const conditions = [CANDIDATE, 'id > ?'];
+  const binds: unknown[] = [after];
+  if (area) {
+    conditions.push('area = ?');
+    binds.push(area);
+  }
+  if (missing) {
+    conditions.push('id NOT IN (SELECT owner_id FROM public_asset_refs)');
+  }
+  const { results } = await db
+    .prepare(
+      `SELECT id FROM pages WHERE ${conditions.join(' AND ')}
+       ORDER BY id ASC LIMIT ?`
+    )
+    .bind(...binds, limit)
+    .all<{ id: string }>();
+  const ids = (results || []).map((row) => row.id);
+  const { refs, applied } = await rebuildOwners(
+    env,
+    !after && !area ? [HOMEPAGE_OWNER, ...ids] : ids
+  );
+  if (!applied) {
+    return {
+      processed: 0,
+      refs: 0,
+      cursor: encode(started, missing, after),
+      done: false,
+      retry: true,
+    };
+  }
+  const result = { processed: ids.length, refs };
+  if (ids.length >= limit) {
+    const cursor = encode(started, missing, ids[ids.length - 1]);
+    return { ...result, cursor, done: false };
+  }
+  const current = await generation(db);
+  if (current === started) return { ...result, cursor: null, done: true };
+  return {
+    ...result,
+    cursor: encode(current, true, ''),
+    done: false,
+    restarted: true,
+  };
+}
