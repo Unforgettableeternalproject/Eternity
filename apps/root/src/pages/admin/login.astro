@@ -5,6 +5,7 @@ import {
   isTestModeOverrideValue,
   TEST_MODE_COOKIE_NAME,
 } from '../../lib/apiBase';
+import { loginClientIpHeaders } from '../../lib/loginClientIp';
 
 const JWT_COOKIE = 'root-admin-jwt';
 const ACTIVE_COOKIE = 'root-admin-active';
@@ -42,7 +43,13 @@ if (Astro.request.method === 'POST') {
 
     const res = await fetch(`${apiBase}/api/auth/login`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(await loginClientIpHeaders(
+          Astro.request.headers.get('CF-Connecting-IP'),
+          Astro.locals.runtime?.env?.JWT_SECRET || import.meta.env.JWT_SECRET
+        )),
+      },
       body: JSON.stringify({ username, password }),
     });
     const json = (await res.json()) as {

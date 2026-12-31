@@ -1,5 +1,5 @@
 /**
- * 讀者認證節流（/api/uep/auth/register、/api/uep/auth/login）
+ * 認證節流（/api/uep/auth/register、/api/uep/auth/login、/api/auth/login）
  *
  * 取代原本「失敗時 setTimeout 200ms」的作法——那個延遲只拖慢單一連線，
  * 並行發出的請求各睡各的，字典攻擊完全不受影響；公開註冊更是連上限都沒有。
@@ -44,6 +44,17 @@ const LOGIN_ACCOUNT_LOCK = 900;
 const REGISTER_IP_WINDOW = 3600; // 1 小時
 const REGISTER_IP_LIMIT = 5;
 
+/** 管理員登入：同一 IP、以及同一 IP 對同一帳號的窗口與嘗試上限 */
+const ADMIN_LOGIN_WINDOW = 900; // 15 分鐘
+const ADMIN_LOGIN_IP_LIMIT = 30;
+const ADMIN_LOGIN_PAIR_LIMIT = 5;
+
+/** 登入頁轉送訪客 IP 用的標頭；簽章時間容許的誤差秒數 */
+const FORWARDED_IP_HEADER = 'X-Eternity-Client-IP';
+const FORWARDED_TS_HEADER = 'X-Eternity-Client-IP-Time';
+const FORWARDED_SIG_HEADER = 'X-Eternity-Client-IP-Signature';
+const FORWARDED_MAX_SKEW = 300;
+
 /** 過期桶的保留時間——cron 清理超過此秒數未更新的紀錄 */
 const BUCKET_TTL = 24 * 3600;
 
@@ -57,6 +68,109 @@ const BUCKET_TTL = 24 * 3600;
 export function clientIp(request: Request): string | null {
   const ip = request.headers.get('CF-Connecting-IP');
   return ip && ip.trim() ? ip.trim() : null;
+}
+
+const IPV4_PATTERN =
+  /^(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)$/;
+
+/**
+ * 把來源位址正規化成節流用的鍵值；格式不合法回 null。
+ *
+ * IPv4 原樣保留。IPv6 取 /64 前綴：單一使用者通常分得到整段 /64，按完整位址
+ * 計數等於換個位址就歸零。IPv4-mapped（`::ffff:a.b.c.d`）視同該 IPv4。
+ */
+export function normalizeIp(raw: string): string | null {
+  const value = raw.trim();
+  if (IPV4_PATTERN.test(value)) return value;
+
+  const address = value.split('%')[0]; // 去掉 zone id
+  if (!address.includes(':') || !/^[0-9a-f:.]+$/i.test(address)) return null;
+
+  let canonical: string;
+  try {
+    // URL 解析器負責驗證、轉小寫，並把內嵌的 IPv4 改寫成十六進位群組
+    canonical = new URL(`http://[${address}]`).hostname.slice(1, -1);
+  } catch {
+    return null;
+  }
+
+  const [head, tail] = canonical.split('::');
+  const left = head ? head.split(':') : [];
+  const right = tail ? tail.split(':') : [];
+  const groups =
+    tail === undefined
+      ? left
+      : [...left, ...Array(8 - left.length - right.length).fill('0'), ...right];
+
+  if (groups.slice(0, 6).join(':') === '0:0:0:0:0:ffff') {
+    return groups
+      .slice(6)
+      .flatMap((group) => {
+        const n = parseInt(group, 16);
+        return [n >> 8, n & 0xff];
+      })
+      .join('.');
+  }
+  return `${groups.slice(0, 4).join(':')}::/64`;
+}
+
+/** 驗證登入頁轉送的訪客 IP；沒帶或任一項不符都回 null */
+async function forwardedIp(
+  request: Request,
+  secret: string,
+  now: number
+): Promise<string | null> {
+  const ip = request.headers.get(FORWARDED_IP_HEADER);
+  const ts = request.headers.get(FORWARDED_TS_HEADER);
+  const sig = request.headers.get(FORWARDED_SIG_HEADER);
+  if (ip === null && ts === null && sig === null) return null;
+
+  const normalized = ip ? normalizeIp(ip) : null;
+  if (
+    normalized &&
+    sig &&
+    /^[0-9a-f]{64}$/.test(sig) &&
+    Math.abs(now - Number(ts)) <= FORWARDED_MAX_SKEW
+  ) {
+    const key = await crypto.subtle.importKey(
+      'raw',
+      new TextEncoder().encode(secret),
+      { name: 'HMAC', hash: 'SHA-256' },
+      false,
+      ['verify']
+    );
+    const valid = await crypto.subtle.verify(
+      'HMAC',
+      key,
+      new Uint8Array(sig.match(/../g)!.map((h) => parseInt(h, 16))),
+      new TextEncoder().encode(`login-ip:${Number(ts)}:${ip}`)
+    );
+    if (valid) return normalized;
+  }
+
+  console.warn(
+    '[admin-login] 轉送的訪客 IP 驗證失敗（格式、時間或簽章不符），改用連線來源'
+  );
+  return null;
+}
+
+/**
+ * 管理員登入的來源 IP（已正規化）。
+ *
+ * 後台登入頁是由 Pages 伺服器端呼叫本 Worker，`CF-Connecting-IP` 會是 Pages
+ * 的出口位址，所有訪客共用同一個。登入頁因此另外附上訪客 IP，並以兩端共有的
+ * JWT_SECRET 簽章；驗不過一律忽略，直接呼叫者無法藉此偽造來源。
+ * 簽章端在 `apps/{root,uep}/src/lib/loginClientIp.ts`。
+ */
+export async function adminClientIp(
+  request: Request,
+  secret: string,
+  now = Math.floor(Date.now() / 1000)
+): Promise<string | null> {
+  const forwarded = await forwardedIp(request, secret, now);
+  if (forwarded) return forwarded;
+  const direct = clientIp(request);
+  return direct ? normalizeIp(direct) : null;
 }
 
 /** 節流表可能還沒 migrate（0027）——缺表時一律放行，不讓認證整個掛掉 */
@@ -183,6 +297,70 @@ export async function checkLoginThrottle(
     return { limited: true, retryAfter: LOGIN_ACCOUNT_LOCK, reason: 'account' };
   }
   return { limited: false, retryAfter: 0 };
+}
+
+/** 管理員的「來源 IP＋帳號」桶鍵 */
+function adminPairKey(ip: string, username: string): string {
+  return `admin:${username.trim().toLowerCase()}|ip:${ip}`;
+}
+
+/**
+ * 管理員登入前的節流檢查。呼叫即計入一次嘗試。
+ *
+ * 刻意不設跨 IP 的帳號鎖定：那會讓任何知道帳號的人把管理員鎖在外面。
+ * 兩個桶都只靠固定窗口限制，窗口過期即自動解除，期間的重試不會延長限制。
+ * 沒有來源 IP（本機開發）時整個跳過。
+ */
+export async function checkAdminLoginThrottle(
+  db: D1Database,
+  ip: string | null,
+  username: string,
+  now = Math.floor(Date.now() / 1000)
+): Promise<ThrottleVerdict> {
+  if (!ip) return { limited: false, retryAfter: 0 };
+
+  const buckets: { key: string; limit: number; reason: 'ip' | 'account' }[] = [
+    {
+      key: `ip:${ip}:admin-login`,
+      limit: ADMIN_LOGIN_IP_LIMIT,
+      reason: 'ip',
+    },
+  ];
+  if (username.trim()) {
+    buckets.push({
+      key: adminPairKey(ip, username),
+      limit: ADMIN_LOGIN_PAIR_LIMIT,
+      reason: 'account',
+    });
+  }
+
+  for (const { key, limit, reason } of buckets) {
+    const bucket = await bump(db, key, ADMIN_LOGIN_WINDOW, now);
+    if (bucket && bucket.count > limit) {
+      return {
+        limited: true,
+        retryAfter: Math.max(
+          1,
+          bucket.windowStart + ADMIN_LOGIN_WINDOW + 1 - now
+        ),
+        reason,
+      };
+    }
+  }
+  return { limited: false, retryAfter: 0 };
+}
+
+/**
+ * 管理員登入成功後清掉「IP＋帳號」桶。
+ * IP 總桶保留，否則持有任一有效帳號的人可以藉登入重置自己的 IP 上限。
+ */
+export async function clearAdminLoginThrottle(
+  db: D1Database,
+  ip: string | null,
+  username: string
+): Promise<void> {
+  if (!ip) return;
+  await clearBucket(db, adminPairKey(ip, username));
 }
 
 /** 註冊前的節流檢查（只有 IP 維度——帳號還不存在） */
