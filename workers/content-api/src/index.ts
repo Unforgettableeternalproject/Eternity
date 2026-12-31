@@ -982,7 +982,8 @@ async function deletePage(
   const now = new Date().toISOString();
   const result = await db
     .prepare(
-      'UPDATE pages SET deleted_at = ?, updated_at = ? WHERE id = ? AND deleted_at IS NULL'
+      // 刪除時一併收回公開，同一網址復原或重建後不會直接對訪客開放
+      'UPDATE pages SET deleted_at = ?, is_public = 0, updated_at = ? WHERE id = ? AND deleted_at IS NULL'
     )
     .bind(now, now, id)
     .run();

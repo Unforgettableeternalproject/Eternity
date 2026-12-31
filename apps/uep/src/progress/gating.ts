@@ -14,7 +14,7 @@
  * 後續 session 會讓 locked/spoiler 的判定接上這裡。
  */
 
-import { completionFlag } from './markers';
+import { completionFlag } from './completionFlag';
 import type { ProgressTreeAdapter } from './tree';
 import type { ProgressState } from './types';
 

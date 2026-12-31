@@ -96,6 +96,8 @@ export interface PageRow {
   created_at: string;
   updated_at: string;
   deleted_at: string | null;
+  /** 訪客可讀旗標（0／1）；不進對外回應，一般存檔與匯入都不寫入 */
+  is_public: number;
 }
 
 /** API 回傳用的頁面資料（已解析 JSON） */
