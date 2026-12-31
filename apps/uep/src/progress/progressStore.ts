@@ -30,7 +30,11 @@ import {
   createInitialState,
 } from './types';
 import { getSetting } from '../lib/uepSettings';
-import { isGuestView, VIEWER_CHANGE_EVENT } from '../lib/viewerState';
+import {
+  isGuestView,
+  recordFirstVisit,
+  VIEWER_CHANGE_EVENT,
+} from '../lib/viewerState';
 
 /** 進度變更事件名稱（CustomEvent<ProgressChangeDetail>） */
 export const PROGRESS_CHANGE_EVENT = 'uep:progress-change';
@@ -134,6 +138,7 @@ function bootstrap(): ProgressState {
 
 function persist(): void {
   if (isGuestView()) return;
+  recordFirstVisit();
   void adapter.save(state);
 }
 

@@ -1,13 +1,14 @@
 /**
  * 入站儀式 — 初次進入網站的身分選擇（Epic 2 S5）
  *
- * 觸發條件：localStorage 完全沒有身分紀錄（onboard 標記與進度都不存在）。
+ * 觸發條件：沒有 onboard 標記，且沒有進度、或進度是在儀式完成前才建立的
+ * （進站自動寫入的進度不算身分紀錄，見 `recordFirstVisit`）。
  * - 在非主頁：導回主頁進行儀式（deep link 在完成儀式後不再受影響）
  * - 在主頁：全螢幕互動視窗，選擇以探索者或觀測者的身分遊歷世界
  * - 選擇觀測者：進入觀測者協議儀式（劇透警告 + 永久印記）
  *
- * 向後相容：已有進度紀錄（uep.progress.v1）的舊使用者視為已完成儀式，
- * 靜默補上標記、不重複打擾。
+ * 向後相容：已有進度紀錄（uep.progress.v1）的舊使用者與已登入讀者視為
+ * 已完成儀式，靜默補上標記、不重複打擾。
  */
 
 import React, { useEffect, useState } from 'react';
@@ -15,7 +16,9 @@ import React, { useEffect, useState } from 'react';
 import { getReaderAuth } from '../../auth/readerAuth';
 import {
   getRestrictionState,
+  hasReaderSession,
   isGuestView,
+  ONBOARD_PENDING_KEY,
   ONBOARDED_KEY,
   VIEWER_CHANGE_EVENT,
 } from '../../lib/viewerState';
@@ -69,9 +72,14 @@ declare global {
 
 function hasIdentityRecord(): boolean {
   try {
+    if (window.localStorage.getItem(ONBOARDED_KEY) !== null) return true;
+    if (window.localStorage.getItem(PROGRESS_STORAGE_KEY) === null) {
+      return false;
+    }
+    // 有待完成標記代表現有進度是儀式完成前寫入的；登入中的帳號除外
     return (
-      window.localStorage.getItem(ONBOARDED_KEY) !== null ||
-      window.localStorage.getItem(PROGRESS_STORAGE_KEY) !== null
+      window.localStorage.getItem(ONBOARD_PENDING_KEY) === null ||
+      hasReaderSession()
     );
   } catch {
     // localStorage 不可用：不打擾，直接放行
@@ -82,6 +90,7 @@ function hasIdentityRecord(): boolean {
 function markOnboarded(): void {
   try {
     window.localStorage.setItem(ONBOARDED_KEY, new Date().toISOString());
+    window.localStorage.removeItem(ONBOARD_PENDING_KEY);
   } catch {
     // 寫不進去就算了——下次會再問一次，不阻斷
   }

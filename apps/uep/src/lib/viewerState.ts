@@ -28,6 +28,11 @@ export const ONBOARDED_KEY = isTestMode()
   ? 'uep.onboarded.v1:test'
   : 'uep.onboarded.v1';
 
+/** 這個瀏覽器的進度紀錄是在入站儀式完成前建立的，儀式仍待完成 */
+export const ONBOARD_PENDING_KEY = isTestMode()
+  ? 'uep.onboard-pending.v1:test'
+  : 'uep.onboard-pending.v1';
+
 export const RESTRICTION_STORAGE_KEY = isTestMode()
   ? 'uep.viewer.restriction.v1:test'
   : 'uep.viewer.restriction.v1';
@@ -99,6 +104,27 @@ export function isRecentlyUnknown(now = Date.now()): boolean {
   return (store().unknownUntil ?? 0) > now;
 }
 
+/**
+ * 進度寫入前呼叫：若這是此瀏覽器的第一筆紀錄，記下「儀式仍待完成」。
+ *
+ * 進站就會自動寫入進度（例如 `uep:intro`），事後看進度 key 是否存在分不出
+ * 新訪客與舊使用者。結果必須落地：深連結導回首頁、沒做選擇就離開，都要在
+ * 下一次載入認得出來。
+ */
+export function recordFirstVisit(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (
+      window.localStorage.getItem(ONBOARDED_KEY) === null &&
+      window.localStorage.getItem(PROGRESS_STORAGE_KEY) === null
+    ) {
+      window.localStorage.setItem(ONBOARD_PENDING_KEY, '1');
+    }
+  } catch {
+    // localStorage 不可用時不會有儀式，也不需要記
+  }
+}
+
 export function hasReaderSession(): boolean {
   if (typeof window === 'undefined') return false;
   try {
@@ -128,6 +154,7 @@ export function purgeLocalProgress(): void {
     window.localStorage.removeItem(PROGRESS_STORAGE_KEY);
     window.localStorage.removeItem(GUEST_SNAPSHOT_KEY);
     window.localStorage.removeItem(ONBOARDED_KEY);
+    window.localStorage.removeItem(ONBOARD_PENDING_KEY);
   } catch {
     // localStorage 不可用時本來就沒有紀錄
   }
