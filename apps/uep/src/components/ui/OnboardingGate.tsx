@@ -3,7 +3,8 @@
  *
  * 觸發條件：沒有 onboard 標記，且沒有進度、或進度是在儀式完成前才建立的
  * （進站自動寫入的進度不算身分紀錄，見 `recordFirstVisit`）。
- * - 在非主頁：導回主頁進行儀式（deep link 在完成儀式後不再受影響）
+ * - 在非主頁：導回主頁進行儀式（deep link 在完成儀式後不再受影響）。
+ *   沒記住限制開啟時先等確認，限制開啟的訪客留在原頁
  * - 在主頁：全螢幕互動視窗，選擇以探索者或觀測者的身分遊歷世界
  * - 選擇觀測者：進入觀測者協議儀式（劇透警告 + 永久印記）
  *
@@ -14,6 +15,7 @@
 import React, { useEffect, useState } from 'react';
 
 import { getReaderAuth } from '../../auth/readerAuth';
+import { confirmRestriction } from '../../lib/contentFetch';
 import {
   getRestrictionState,
   hasReaderSession,
@@ -230,9 +232,25 @@ export default function OnboardingGate() {
     };
     window.addEventListener(VIEWER_CHANGE_EVENT, onViewerChange);
 
-    // 還不知道限制是否開啟時照關閉處理，不等待
-    if (getRestrictionState() === 'on') void openForAccount();
-    else openForVisitor();
+    const open = () => {
+      if (getRestrictionState() === 'on') void openForAccount();
+      else openForVisitor();
+    };
+
+    // 導回首頁收不回來，記住的「關閉」又可能過期：深連結上除非已記住開啟，
+    // 否則先等確認（查詢自帶逾時，失敗照關閉處理）。其餘情況不等待，之後
+    // 得知限制開啟再收掉儀式
+    if (
+      !hadRecord &&
+      window.location.pathname !== '/' &&
+      getRestrictionState() !== 'on'
+    ) {
+      void confirmRestriction().then(() => {
+        if (!cancelled) open();
+      });
+    } else {
+      open();
+    }
 
     return () => {
       cancelled = true;

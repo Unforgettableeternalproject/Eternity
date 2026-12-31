@@ -1,7 +1,13 @@
 /**
  * @vitest-environment jsdom
  */
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+} from '@testing-library/react';
 import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -9,6 +15,7 @@ const PROGRESS_KEY = 'uep.progress.v1';
 const ONBOARDED = 'uep.onboarded.v1';
 const PENDING = 'uep.onboard-pending.v1';
 const SESSION_KEY = 'uep.reader.session.v1';
+const RESTRICTION = 'uep.viewer.restriction.v1';
 
 /** 模擬一次全新的頁面載入：module singleton 與 window bridge 全部重來 */
 async function loadPage() {
@@ -26,9 +33,18 @@ async function loadPage() {
 /** 旗標主機與入站儀式是各自獨立的 island，這裡固定讓旗標主機先掛載 */
 async function visit() {
   const { UepFlagsHost, OnboardingGate } = await loadPage();
+  const guest = window.localStorage.getItem(RESTRICTION) === 'on';
   render(<UepFlagsHost />);
-  expect(window.localStorage.getItem(PROGRESS_KEY)).toContain('uep:intro');
+  if (!guest) {
+    expect(window.localStorage.getItem(PROGRESS_KEY)).toContain('uep:intro');
+  }
   render(<OnboardingGate />);
+}
+
+function expectNoRecord() {
+  for (const key of [PROGRESS_KEY, ONBOARDED, PENDING]) {
+    expect(window.localStorage.getItem(key)).toBeNull();
+  }
 }
 
 describe('OnboardingGate：其他 island 先寫入進度', () => {
@@ -115,5 +131,168 @@ describe('OnboardingGate：訪客限制清除本機紀錄', () => {
     setRestrictionState('on');
     expect(window.localStorage.getItem(PROGRESS_KEY)).toBeNull();
     expect(window.localStorage.getItem(PENDING)).toBeNull();
+  });
+});
+
+describe('OnboardingGate：深連結上的限制狀態確認', () => {
+  const realLocation = window.location;
+  const replace = vi.fn();
+  /** 放行限制狀態查詢 */
+  let answer: (restriction: 'on' | 'off' | 'error') => Promise<void>;
+
+  const goTo = (pathname: string) => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        pathname,
+        search: '',
+        href: `http://localhost${pathname}`,
+        replace,
+      },
+    });
+  };
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    replace.mockReset();
+    goTo('/history');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        (_url: string, init?: { signal?: globalThis.AbortSignal }) =>
+          new Promise((resolve, reject) => {
+            init?.signal?.addEventListener('abort', () =>
+              reject(new Error('aborted'))
+            );
+            answer = async (restriction) => {
+              await act(async () => {
+                if (restriction === 'error') reject(new Error('offline'));
+                else {
+                  resolve({
+                    ok: true,
+                    json: async () => ({ data: { restriction } }),
+                  });
+                }
+                await new Promise((done) => setTimeout(done, 0));
+              });
+            };
+          })
+      )
+    );
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: realLocation,
+    });
+    window.localStorage.clear();
+    delete window.__uepViewer;
+  });
+
+  it('確認限制開啟：留在原網址，不顯示儀式', async () => {
+    await visit();
+    await answer('on');
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(window.localStorage.getItem(PENDING)).toBeNull();
+  });
+
+  it('確認限制關閉：導回首頁，首頁顯示儀式', async () => {
+    await visit();
+    expect(replace).not.toHaveBeenCalled();
+    await answer('off');
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/');
+
+    goTo('/');
+    await visit();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('查詢失敗：當成關閉，導回首頁', async () => {
+    await visit();
+    await answer('error');
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/');
+  });
+
+  it('查詢逾時：最多等 4 秒後導回首頁', async () => {
+    vi.useFakeTimers();
+    await visit();
+    await act(() => vi.advanceTimersByTimeAsync(3999));
+    expect(replace).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/');
+  });
+
+  it('記住關閉但已改為開啟：留在原網址', async () => {
+    window.localStorage.setItem(RESTRICTION, 'off');
+    await visit();
+    expect(replace).not.toHaveBeenCalled();
+    await answer('on');
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it.each(['off', 'error'] as const)(
+    '記住關閉、確認結果為 %s：導回首頁',
+    async (result) => {
+      window.localStorage.setItem(RESTRICTION, 'off');
+      await visit();
+      expect(replace).not.toHaveBeenCalled();
+      await answer(result);
+      expect(replace).toHaveBeenCalledExactlyOnceWith('/');
+    }
+  );
+
+  it('記住開啟：不查詢，留在原網址', async () => {
+    window.localStorage.setItem(RESTRICTION, 'on');
+    await visit();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('有足跡的舊使用者：不等待，掛載當下補標記', async () => {
+    window.localStorage.setItem(PROGRESS_KEY, '{"view":"explorer"}');
+    await visit();
+    expect(window.localStorage.getItem(ONBOARDED)).not.toBeNull();
+    expect(replace).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('已登入讀者：不等待、不導向，補上標記', async () => {
+    window.localStorage.setItem(PROGRESS_KEY, '{"view":"explorer"}');
+    window.localStorage.setItem(PENDING, '1');
+    window.localStorage.setItem(SESSION_KEY, '{"token":"t"}');
+    await visit();
+    expect(fetch).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+    expect(window.localStorage.getItem(ONBOARDED)).not.toBeNull();
+    expect(window.localStorage.getItem(PENDING)).toBeNull();
+  });
+
+  it('首頁：不等待確認，掛載當下就出現', async () => {
+    goTo('/');
+    await visit();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('等待期間元件卸載：不導向', async () => {
+    await visit();
+    cleanup();
+    await answer('off');
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('限制清除訪客紀錄後，訪客的寫入不會重建任何鍵', async () => {
+    await visit();
+    await answer('on');
+
+    await visit();
+    expectNoRecord();
   });
 });
