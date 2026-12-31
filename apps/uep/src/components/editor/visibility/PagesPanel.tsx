@@ -1,8 +1,8 @@
 /** 逐區設定頁面公開：單頁切換與批次 */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { adminHref } from '../editorHost';
-import { getToast } from '../editorHelpers';
+import { getDialog, getToast } from '../editorHelpers';
 import {
   fetchAreaTree,
   fetchVisibility,
@@ -13,9 +13,13 @@ import {
   buildRows,
   cautionLabels,
   computeAffected,
+  hintInput,
+  needsPublishConfirm,
+  publishConfirmText,
   type AffectedPage,
   type PageRowView,
 } from './visibilityLogic';
+import { currentTarget, type TargetEnv } from './targetEnv';
 
 const VIA_LABELS = {
   selected: '你勾選的',
@@ -26,6 +30,7 @@ const VIA_LABELS = {
 interface Pending {
   isPublic: boolean;
   items: AffectedPage[];
+  target: TargetEnv;
 }
 
 export default function PagesPanel() {
@@ -38,9 +43,12 @@ export default function PagesPanel() {
   const [ancestors, setAncestors] = useState(false);
   const [pending, setPending] = useState<Pending | null>(null);
   const [saving, setSaving] = useState(false);
+  /** 目前清單讀自哪個環境 */
+  const loadedBase = useRef('');
 
   const load = useCallback(async () => {
     setError(null);
+    loadedBase.current = currentTarget().base;
     const [list, tree] = await Promise.all([
       fetchVisibility(area),
       fetchAreaTree(area),
@@ -65,25 +73,57 @@ export default function PagesPanel() {
   );
   const selectable = (row: PageRowView) => !row.derived;
 
-  const apply = async (ids: string[], isPublic: boolean) => {
+  /** 環境和清單讀取時不同就放棄寫入，改為重讀 */
+  const sameTarget = (base: string) => {
+    if (currentTarget().base === base) return true;
+    getToast().error('目標環境已經切換，沒有送出任何變更。已重新讀取清單。');
+    setPending(null);
+    setSelected(new Set());
+    void load();
+    return false;
+  };
+
+  const apply = async (ids: string[], isPublic: boolean, base: string) => {
+    if (!sameTarget(base)) return;
     setSaving(true);
     const res = await putVisibility(ids, isPublic);
-    if (res.ok) {
+    if (res.status === 'ok') {
       getToast().success(
-        `已將 ${res.data?.changed.length ?? 0} 頁設為${isPublic ? '公開' : '未公開'}`
+        `已將 ${res.changed} 頁設為${isPublic ? '公開' : '未公開'}`
       );
       setSelected(new Set());
       setPending(null);
+    } else if (res.status === 'rejected') {
+      getToast().error(`設定失敗，沒有任何頁面被變更：${res.error}`);
     } else {
-      getToast().error(
-        `設定失敗，沒有任何頁面被變更：${res.error || '未知錯誤'}`
-      );
+      setPending(null);
     }
     await load();
+    if (res.status === 'unconfirmed') {
+      getToast().error('結果未確認，已重新讀取目前狀態');
+    }
     setSaving(false);
   };
 
+  const toggleRow = async (row: PageRowView) => {
+    const base = loadedBase.current;
+    if (!row.isPublic && needsPublishConfirm(row.flags)) {
+      if (!sameTarget(base)) return;
+      const ok = await getDialog().confirm(
+        publishConfirmText(
+          row.title || row.id,
+          hintInput(rows ?? [], row),
+          currentTarget().label
+        ),
+        { title: '確認公開', confirmText: '公開', cancelText: '取消' }
+      );
+      if (!ok) return;
+    }
+    await apply([row.id], !row.isPublic, base);
+  };
+
   const prepare = (isPublic: boolean) => {
+    if (!sameTarget(loadedBase.current)) return;
     const items = computeAffected(rows ?? [], selected, {
       isPublic,
       descendants,
@@ -95,7 +135,7 @@ export default function PagesPanel() {
       );
       return;
     }
-    setPending({ isPublic, items });
+    setPending({ isPublic, items, target: currentTarget() });
   };
 
   const toggleSelected = (id: string) =>
@@ -238,7 +278,7 @@ export default function PagesPanel() {
                     aria-label={`${row.title || row.id} 對訪客公開`}
                     className={`vis-chip${row.isPublic ? ' vis-chip--on' : ''}`}
                     disabled={saving}
-                    onClick={() => void apply([row.id], !row.isPublic)}
+                    onClick={() => void toggleRow(row)}
                   >
                     {row.isPublic ? '公開' : '未公開'}
                   </button>
@@ -256,6 +296,7 @@ export default function PagesPanel() {
               確認設為{pending.isPublic ? '公開' : '未公開'}（{chosen.length} /{' '}
               {pending.items.length} 頁）
             </h3>
+            <p className="vis-target">目標：{pending.target.label}</p>
             {pending.isPublic && pending.items.some((i) => !i.checked) && (
               <p className="vis-muted">
                 草稿、隱藏與鎖定的頁面預設不勾選，需要的話再自行勾起。
@@ -305,7 +346,8 @@ export default function PagesPanel() {
                 onClick={() =>
                   void apply(
                     chosen.map((i) => i.row.id),
-                    pending.isPublic
+                    pending.isPublic,
+                    pending.target.base
                   )
                 }
               >

@@ -7,6 +7,7 @@ import {
   resetPublicRefs,
   resumePublicRefs,
   retryPublicRefs,
+  schedulePublicRefsRecheck,
   trackPublicRefs,
 } from '../publicRefs';
 
@@ -114,5 +115,104 @@ describe('公開檔案清單自動重建', () => {
     resumePublicRefs();
     await settle();
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+const TEST_API = 'https://eternity-content-api-test.ptyc4076.workers.dev';
+const switchToTest = () => {
+  document.cookie = `uep-test-api-url=${encodeURIComponent(TEST_API)}; Path=/`;
+};
+const switchBack = () => {
+  document.cookie = 'uep-test-api-url=; Path=/; Max-Age=0';
+};
+
+/** 重新載入分頁：記憶體狀態清掉，localStorage 留著 */
+function reload() {
+  const saved = localStorage.getItem('uep-public-refs-pending');
+  resetPublicRefs(() => Promise.resolve());
+  if (saved) localStorage.setItem('uep-public-refs-pending', saved);
+}
+
+describe('待辦的範圍與環境', () => {
+  afterEach(() => {
+    switchBack();
+    vi.useRealTimers();
+  });
+
+  it('中斷的完整重建續跑時仍是完整重建', async () => {
+    fetchMock.mockResolvedValueOnce(fail(500)).mockResolvedValue(done());
+    await requestPublicRefsRebuild({ full: true });
+
+    reload();
+    resumePublicRefs();
+    await settle();
+    expect(bodies()[1]).toEqual({ onlyMissing: false });
+  });
+
+  it('切換環境後不跑也不清掉另一邊的待辦', async () => {
+    fetchMock.mockResolvedValueOnce(fail(500)).mockResolvedValue(done());
+    await requestPublicRefsRebuild({ full: true });
+
+    switchToTest();
+    reload();
+    resumePublicRefs();
+    await requestPublicRefsRebuild();
+    expect(bodies().slice(1)).toEqual([{ onlyMissing: true }]);
+
+    switchBack();
+    reload();
+    resumePublicRefs();
+    await settle();
+    expect(bodies()[2]).toEqual({ onlyMissing: false });
+  });
+
+  it('跑到一半切換環境就停下來', async () => {
+    fetchMock.mockImplementation(async () => {
+      switchToTest();
+      return reply({ processed: 5, cursor: 'c1', done: false });
+    });
+    expect(await requestPublicRefsRebuild({ full: true })).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('uep-public-refs-pending')).toContain('full');
+  });
+
+  it('排隊中的完整重建在前一輪結束時仍有紀錄', async () => {
+    const saved: (string | null)[] = [];
+    fetchMock.mockImplementation(async () => {
+      if (saved.length === 0) void requestPublicRefsRebuild({ full: true });
+      saved.push(localStorage.getItem('uep-public-refs-pending'));
+      return done();
+    });
+    await requestPublicRefsRebuild();
+    expect(saved[1]).toContain('"full":true');
+  });
+
+  it('沒跑到的重新檢查，下次開頁時補上', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(async () => done());
+    schedulePublicRefsRecheck(60_000);
+    await requestPublicRefsRebuild();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 分頁在計時到之前就關了
+    reload();
+    vi.setSystemTime(Date.now() + 120_000);
+    resumePublicRefs();
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await vi.waitFor(() =>
+      expect(localStorage.getItem('uep-public-refs-pending')).toBeNull()
+    );
+  });
+
+  it('重新開頁時還沒到時間就繼續等', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(async () => done());
+    schedulePublicRefsRecheck(60_000);
+    reload();
+    resumePublicRefs();
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(getPublicRefsState().recheckPending).toBe(true);
+    await vi.advanceTimersByTimeAsync(61_000);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

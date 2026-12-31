@@ -144,6 +144,12 @@ export function judgeEntry(
   return resolved.hidden === true ? { reason: 'hidden' } : { entry: resolved };
 }
 
+/** 訪客清單只收有名稱的條目；時間軸的時期沒有名稱欄位 */
+export function isListable(entry: Dict, stack: ConceptsStackStyle): boolean {
+  if (stack === 'chrono') return true;
+  return !!str(stack === 'diff' ? entry.term : entry.name);
+}
+
 function resolveEntry(
   entry: Dict,
   containers: Dict[],
@@ -184,7 +190,7 @@ function flattenDossier(
       groups.forEach((group, sourceIndex) => {
         for (const entry of dicts(group.entries)) {
           const resolved = resolveEntry(entry, [variant, subcat, group], ctx);
-          if (!resolved || !str(resolved.name)) continue;
+          if (!resolved || !isListable(resolved, 'dossier')) continue;
           // `group` 只決定顯示在哪個群組；目標群組未開放時留在原群組
           let target = sourceIndex;
           const wanted = resolved.group;
@@ -247,7 +253,7 @@ function flattenBrowser(
 
   const profiles = dicts(data.profiles).flatMap((entry): Dict[] => {
     const resolved = resolveEntry(entry, [], ctx);
-    if (!resolved || !str(resolved.name)) return [];
+    if (!resolved || !isListable(resolved, 'browser')) return [];
     const categories = strings(resolved.categories);
     paths.push(categories);
     if (resolved.placeholder === true) {
@@ -357,7 +363,7 @@ function flattenDiff(data: Dict, ctx: ConceptsGuestContext): FlattenedConcepts {
     const sections = dicts(subcat.sections).flatMap((section) => {
       const entries = dicts(section.entries).flatMap((entry) => {
         const resolved = resolveEntry(entry, [subcat, section], ctx);
-        if (!resolved || !str(resolved.term)) return [];
+        if (!resolved || !isListable(resolved, 'diff')) return [];
         const locked = resolved.locked === true;
         return [
           {

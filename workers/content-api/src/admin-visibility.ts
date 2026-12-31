@@ -9,7 +9,11 @@
 
 import { requireJwt } from './auth';
 import { reportConceptsVisibility } from './concepts-report';
-import { isAlwaysPublic, resetGuestRestrictionCache } from './viewer-access';
+import {
+  isAlwaysPublic,
+  parseGuestRestriction,
+  resetGuestRestrictionCache,
+} from './viewer-access';
 import { createGuestContext } from './guest-context';
 import {
   GUEST_ROW_COLS,
@@ -19,7 +23,10 @@ import {
 import {
   backfillPublicRefs,
   dependentsMark,
+  checkRevocation,
   refreshPublicRefs,
+  resetRevocationCache,
+  RevocationIncompleteError,
   withStaleFlag,
 } from './public-refs';
 import { parseMetadata } from './visibility';
@@ -265,6 +272,13 @@ async function runBackfill(
     });
     return respond({ ok: true, data }, 200, cors);
   } catch (error) {
+    if (error instanceof RevocationIncompleteError) {
+      return respond(
+        { ok: false, error: `無法重建公開檔案清單：${error.message}` },
+        409,
+        cors
+      );
+    }
     console.error('公開資產引用 backfill 失敗：', error);
     return respond({ ok: false, error: '重建失敗' }, 500, cors);
   }
@@ -275,7 +289,7 @@ async function readRestrictionSetting(env: Env): Promise<boolean> {
   const row = await env.CONTENT_DB.prepare(
     "SELECT value FROM uep_settings WHERE key = 'guest_restriction'"
   ).first<{ value: string }>();
-  return row?.value === 'true';
+  return parseGuestRestriction(row?.value) === true;
 }
 
 async function handleRestriction(
@@ -294,6 +308,18 @@ async function handleRestriction(
     if (typeof enabled !== 'boolean') {
       return respond({ ok: false, error: 'enabled 必須是布林值' }, 400, cors);
     }
+    // 只擋啟用；停用任何時候都可以
+    if (enabled) {
+      const { ready, missing } = await checkRevocation(env.CONTENT_DB);
+      if (!ready) {
+        const { message } = new RevocationIncompleteError(missing);
+        return respond(
+          { ok: false, error: `訪客限制還不能啟用：${message}` },
+          409,
+          cors
+        );
+      }
+    }
     await env.CONTENT_DB.prepare(
       `INSERT INTO uep_settings (key, value, updated_at)
        VALUES ('guest_restriction', ?, datetime('now'))
@@ -303,11 +329,18 @@ async function handleRestriction(
       .run();
     // 只清得到目前這個 isolate，其他 isolate 等快取過期
     resetGuestRestrictionCache();
+    resetRevocationCache();
   } else if (request.method !== 'GET') {
     return respond({ ok: false, error: 'Method not allowed' }, 405, cors);
   }
   return respond(
-    { ok: true, data: { enabled: await readRestrictionSetting(env) } },
+    {
+      ok: true,
+      data: {
+        enabled: await readRestrictionSetting(env),
+        revocation: await checkRevocation(env.CONTENT_DB),
+      },
+    },
     200,
     cors
   );

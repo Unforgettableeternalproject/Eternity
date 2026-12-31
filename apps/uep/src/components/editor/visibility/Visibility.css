@@ -242,6 +242,11 @@
   font-size: 11px;
 }
 
+.vis-target {
+  font-weight: 600;
+  color: var(--ink-title);
+}
+
 .vis-ack {
   display: flex;
   gap: 8px;

@@ -2,7 +2,7 @@
 
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { GET, PUT } from '../pages/api/admin/[...path]';
+import { GET, POST, PUT } from '../pages/api/admin/[...path]';
 
 type RouteContext = Parameters<typeof GET>[0];
 
@@ -66,7 +66,8 @@ describe('/api/admin proxy', () => {
         request: {
           method: 'PUT',
           headers: {
-            'Content-Type': 'application/json',
+            Origin: 'http://docs.local',
+            'Content-Type': 'application/json; charset=utf-8',
             Authorization: 'Bearer from-browser',
           },
           body: '{"enabled":true}',
@@ -76,6 +77,32 @@ describe('/api/admin proxy', () => {
 
     expect(res.status).toBe(401);
     expect(sentHeaders(fetchMock).get('Authorization')).toBeNull();
+  });
+
+  it.each([
+    ['跨來源的 text/plain', 'https://evil.example', 'text/plain', 403],
+    ['沒有 Origin', null, 'application/json', 403],
+    ['本站但不是 JSON', 'http://docs.local', 'text/plain', 415],
+  ])('寫入請求被拒：%s', async (_name, origin, type, status) => {
+    const fetchMock = upstream();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await POST(
+      context('public-refs/backfill', {
+        cookies: { 'uep-admin-jwt': 'jwt' },
+        request: {
+          method: 'POST',
+          headers: {
+            'Content-Type': type,
+            ...(origin ? { Origin: origin } : {}),
+          },
+          body: '{}',
+        },
+      })
+    );
+
+    expect(res.status).toBe(status);
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it('清單以外的子路徑一律不轉送', async () => {

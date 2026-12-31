@@ -7,6 +7,7 @@
 import { parseStructuredBlock } from './concepts-index';
 import {
   CONCEPTS_BLOCK_STACKS,
+  isListable,
   judgeEntry,
   type ConceptsHiddenReason,
   type ConceptsStackStyle,
@@ -24,7 +25,8 @@ export interface HiddenConceptsEntry {
   label: string;
   /** 分類、群組等上層名稱 */
   path: string[];
-  reason: ConceptsHiddenReason | PageReason;
+  /** `unnamed`：條件通過但沒有名稱，訪客清單不收 */
+  reason: ConceptsHiddenReason | PageReason | 'unnamed';
   /** 原始資料中的索引路徑，供編輯器定位 */
   focus: number[];
 }
@@ -141,8 +143,15 @@ export async function reportConceptsVisibility(
     const entries = locateEntries(data, stack);
     const hidden = entries.flatMap(
       ({ entry, containers, label, path, focus }) => {
-        const reason =
-          pageReason ?? judgeEntry(entry, containers, context).reason;
+        let reason: HiddenConceptsEntry['reason'] | null = pageReason;
+        if (!reason) {
+          const verdict = judgeEntry(entry, containers, context);
+          reason = verdict.reason
+            ? verdict.reason
+            : isListable(verdict.entry, stack)
+              ? null
+              : 'unnamed';
+        }
         return reason ? [{ label, path, reason, focus }] : [];
       }
     );

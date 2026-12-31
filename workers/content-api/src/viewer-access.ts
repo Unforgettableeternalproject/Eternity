@@ -64,7 +64,7 @@ export async function resolveViewer(
 const RESTRICTION_TTL_MS = 60_000;
 let restrictionCache: { value: boolean; at: number } | null = null;
 
-/** 清掉 isolate 內的開關快取（測試用） */
+/** 清掉 isolate 內的開關快取；後台切換開關後立即呼叫 */
 export function resetGuestRestrictionCache(): void {
   restrictionCache = null;
 }
@@ -72,6 +72,20 @@ export function resetGuestRestrictionCache(): void {
 /** 快取過期但讀取失敗時，仍以此模擬過期 */
 export function expireGuestRestrictionCache(): void {
   if (restrictionCache) restrictionCache.at = 0;
+}
+
+/**
+ * 開關在資料庫裡的值：JSON 布林；缺列視為 false，其他內容回 null。
+ * 判定與後台顯示共用，避免兩邊對同一個值有不同解讀。
+ */
+export function parseGuestRestriction(raw: string | undefined): boolean | null {
+  if (raw === undefined) return false;
+  try {
+    const value = JSON.parse(raw) as unknown;
+    return typeof value === 'boolean' ? value : null;
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -106,13 +120,8 @@ export async function readGuestRestriction(
     console.error('讀取訪客限制開關失敗：', error);
     return restrictionCache?.value ?? null;
   }
-  if (raw === undefined) return remember(false);
-  try {
-    const value = JSON.parse(raw) as unknown;
-    if (typeof value === 'boolean') return remember(value);
-  } catch {
-    // 落到下方一併記錄
-  }
+  const value = parseGuestRestriction(raw);
+  if (value !== null) return remember(value);
   console.error('訪客限制開關的值不是布林，視為關閉：', raw);
   return remember(false);
 }

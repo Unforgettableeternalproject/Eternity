@@ -9,6 +9,7 @@ import {
   schedulePublicRefsRecheck,
   subscribePublicRefs,
 } from '../publicRefs';
+import { currentTarget } from './targetEnv';
 import { fetchVisibility, VISIBILITY_AREAS } from './visibilityApi';
 
 /** 開關在伺服器各節點的快取時間略過之後，再補跑一次 */
@@ -16,24 +17,42 @@ export const RECHECK_DELAY_MS = 65_000;
 
 const ENDPOINT = '/api/admin/guest-restriction';
 
+interface RestrictionState {
+  enabled: boolean;
+  revocation?: { ready: boolean; missing: string[] };
+}
+
+const clock = (at: number) =>
+  new Date(at).toLocaleTimeString('zh-TW', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+
 export default function RestrictionPanel() {
   const refs = useSyncExternalStore(
     subscribePublicRefs,
     getPublicRefsState,
     getPublicRefsState
   );
-  const [enabled, setEnabled] = useState<boolean | null>(null);
+  const [status, setStatus] = useState<RestrictionState | null>(null);
+  const [target, setTarget] = useState(currentTarget);
   const [publicCount, setPublicCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
 
   const load = useCallback(async () => {
+    setTarget(currentTarget());
+    setStatus(null);
+    setPublicCount(null);
+    setError(null);
+    setAcknowledged(false);
     const [state, ...areas] = await Promise.all([
-      apiFetch<{ enabled: boolean }>(ENDPOINT),
+      apiFetch<RestrictionState>(ENDPOINT),
       ...VISIBILITY_AREAS.map((a) => fetchVisibility(a.id)),
     ]);
-    if (state.ok && state.data) setEnabled(state.data.enabled);
+    if (state.ok && state.data) setStatus(state.data);
     else setError(state.error || '未知錯誤');
     if (areas.every((a) => a.ok && a.data)) {
       setPublicCount(
@@ -49,34 +68,47 @@ export default function RestrictionPanel() {
     void load();
   }, [load]);
 
-  const rebuilt = refs.lastFullAt !== null;
+  const enabled = status?.enabled ?? null;
+  const revocation = status?.revocation;
+  const rebuiltAt = refs.lastFullBase === target.base ? refs.lastFullAt : null;
+  const rebuilt = rebuiltAt !== null;
   const rebuilding = refs.phase === 'running';
 
+  /** 環境和畫面上的狀態不是同一個時放棄操作並重讀 */
+  const sameTarget = () => {
+    if (currentTarget().base === target.base) return true;
+    getToast().error('目標環境已經切換，沒有送出任何變更。已重新讀取狀態。');
+    void load();
+    return false;
+  };
+
   const change = async (next: boolean) => {
+    if (!sameTarget()) return;
+    const where = `目標：${target.label}。`;
     const dialog = getDialog();
     const first = next
       ? rebuilt
         ? '啟用後，未登入的訪客只看得到標為公開的內容。請先確認前台網站已部署支援訪客限制的版本，否則已登入的讀者也會看不到內容。'
         : '公開檔案清單在這次操作中還沒有完整重建，啟用後訪客可能看不到公開頁面上的圖片與音檔。另請確認前台網站已部署支援訪客限制的版本。仍要繼續嗎？'
       : '停用後，未登入的訪客可以看到全部內容。';
-    const ok1 = await dialog.confirm(first, {
+    const ok1 = await dialog.confirm(where + first, {
       title: next ? '啟用訪客限制' : '停用訪客限制',
       confirmText: '繼續',
       cancelText: '取消',
     });
     if (!ok1) return;
     const ok2 = await dialog.confirm(
-      `再確認一次：現在就要${next ? '啟用' : '停用'}訪客限制嗎？最長約一分鐘後在所有地方生效。`,
+      `${where}再確認一次：現在就要${next ? '啟用' : '停用'}訪客限制嗎？最長約一分鐘後在所有地方生效。`,
       {
         title: '最後確認',
         confirmText: next ? '啟用' : '停用',
         cancelText: '取消',
       }
     );
-    if (!ok2) return;
+    if (!ok2 || !sameTarget()) return;
 
     setSaving(true);
-    const res = await apiFetch<{ enabled: boolean }>(ENDPOINT, {
+    const res = await apiFetch<RestrictionState>(ENDPOINT, {
       method: 'PUT',
       body: JSON.stringify({ enabled: next }),
     });
@@ -85,7 +117,7 @@ export default function RestrictionPanel() {
       getToast().error(`切換失敗：${res.error || '未知錯誤'}`);
       return;
     }
-    setEnabled(res.data.enabled);
+    setStatus(res.data);
     getToast().success(`訪客限制已${res.data.enabled ? '啟用' : '停用'}`);
     setAcknowledged(false);
     if (res.data.enabled) {
@@ -102,6 +134,7 @@ export default function RestrictionPanel() {
 
       <section className="vis-card">
         <h3>訪客限制</h3>
+        <p className="vis-target">目標：{target.label}</p>
         <p>
           目前狀態：
           <strong>
@@ -109,8 +142,19 @@ export default function RestrictionPanel() {
           </strong>
         </p>
         <p className="vis-muted">切換後最長約一分鐘生效。</p>
+        {status && !revocation?.ready && (
+          <div className="vis-error" role="alert">
+            {revocation
+              ? `資料庫裡「內容變動時自動收回公開檔案」的機制不完整（缺少：${revocation.missing.join('、')}）。修復之前不能啟用，訪客也拿不到任何公開檔案。請先補跑資料庫更新，再完整重建公開檔案清單。`
+              : '無法確認資料庫的自動收回機制是否完整，暫時不能啟用。'}
+          </div>
+        )}
         {!enabled && (
           <ol className="vis-checklist">
+            <li>
+              資料庫自動收回機制：
+              {revocation ? (revocation.ready ? '完整' : '不完整') : '無法確認'}
+            </li>
             <li>
               公開頁面：
               {publicCount === null
@@ -119,7 +163,9 @@ export default function RestrictionPanel() {
             </li>
             <li>
               公開檔案清單：
-              {rebuilt ? '已完整重建' : '尚未在這次操作中完整重建'}
+              {rebuiltAt !== null
+                ? `這個分頁在 ${clock(rebuiltAt)} 完整重建過（之後的變動不在內）`
+                : '這個分頁還沒有完整重建過'}
             </li>
             <li>前台網站需要先部署支援訪客限制的版本（請自行確認）。</li>
           </ol>
@@ -141,7 +187,7 @@ export default function RestrictionPanel() {
             enabled === null ||
             saving ||
             rebuilding ||
-            (!enabled && !rebuilt && !acknowledged)
+            (!enabled && (!revocation?.ready || (!rebuilt && !acknowledged)))
           }
           onClick={() => void change(!enabled)}
         >
@@ -157,8 +203,7 @@ export default function RestrictionPanel() {
       <section className="vis-card">
         <h3>公開檔案清單</h3>
         <p className="vis-muted">
-          訪客只能取得公開內容用到的圖片與音檔。平常會自動維護；大量匯入、同步之後
-          或啟用限制之前，請完整重建一次。
+          訪客只能取得公開內容用到的圖片與音檔。限制啟用期間，從後台存檔或改公開設定會自動維護；未啟用時不會。啟用限制之前，以及大量匯入、同步之後，請完整重建一次。
         </p>
         <button
           type="button"

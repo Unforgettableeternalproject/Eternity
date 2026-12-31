@@ -8,8 +8,13 @@
 
 /* global Storage */
 
+import { getApiBase } from '../../lib/apiBase';
+
 const ENDPOINT = '/api/admin/public-refs/backfill';
-/** 尚有未完成的重建：換頁或重新整理後接著跑 */
+/**
+ * 尚未完成的工作，依目標 API 分開記錄：換頁或重新整理後接著跑，切換環境
+ * 後不會拿另一邊的待辦來跑。
+ */
 const PENDING_KEY = 'uep-public-refs-pending';
 /** 同一批連續被其他寫入作廢的次數上限 */
 const MAX_RETRY = 8;
@@ -25,6 +30,8 @@ export interface PublicRefsState {
   error: string | null;
   /** 這個分頁內最後一次完整重建完成的時間 */
   lastFullAt: number | null;
+  /** 上述完整重建的目標 API */
+  lastFullBase: string | null;
   /** 已排定稍後再補跑一輪 */
   recheckPending: boolean;
 }
@@ -35,15 +42,21 @@ const INITIAL: PublicRefsState = {
   processed: 0,
   error: null,
   lastFullAt: null,
+  lastFullBase: null,
   recheckPending: false,
 };
 
 let state: PublicRefsState = INITIAL;
 const listeners = new Set<() => void>();
 let current: Promise<boolean> | null = null;
+interface Round {
+  base: string;
+  full: boolean;
+}
+
 /** 進行中又被要求時，結束後再跑一輪 */
-let queued: { full: boolean } | null = null;
-let lastFailed = { full: false };
+let queued: Round | null = null;
+let lastFailed: Round | null = null;
 let wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 function set(patch: Partial<PublicRefsState>) {
@@ -68,7 +81,40 @@ function storage(): Storage | null {
   }
 }
 
-const markPending = () => storage()?.setItem(PENDING_KEY, '1');
+interface Pending {
+  /** 尚未跑完的一輪 */
+  run?: { full: boolean };
+  /** 排定的補跑時間 */
+  recheckAt?: number;
+}
+
+function readPending(): Record<string, Pending> {
+  const raw = storage()?.getItem(PENDING_KEY);
+  if (!raw) return {};
+  try {
+    const value = JSON.parse(raw) as unknown;
+    if (value && typeof value === 'object') {
+      return value as Record<string, Pending>;
+    }
+  } catch {
+    // 落到下方
+  }
+  // 無法辨認的舊紀錄：當成目前環境有一輪補缺沒跑完
+  return { [getApiBase()]: { run: { full: false } } };
+}
+
+function updatePending(base: string, change: (entry: Pending) => void): void {
+  const all = readPending();
+  const entry = all[base] ?? {};
+  change(entry);
+  if (entry.run || entry.recheckAt !== undefined) all[base] = entry;
+  else delete all[base];
+  if (Object.keys(all).length === 0) storage()?.removeItem(PENDING_KEY);
+  else storage()?.setItem(PENDING_KEY, JSON.stringify(all));
+}
+
+/** 重建途中切換了環境：停下來，待辦留給原本的環境 */
+class TargetChangedError extends Error {}
 
 class BackfillError extends Error {
   constructor(
@@ -86,11 +132,13 @@ interface BatchResult {
   retry?: boolean;
 }
 
-async function runBatches(full: boolean): Promise<void> {
+async function runBatches({ base, full }: Round): Promise<void> {
   let cursor: string | null = null;
   let retries = 0;
   let processed = 0;
   for (let i = 0; i < MAX_BATCHES; i++) {
+    // proxy 依當下的 cookie 決定目標，每一批送出前都要確認沒有換
+    if (getApiBase() !== base) throw new TargetChangedError();
     const res: Response = await fetch(ENDPOINT, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -121,15 +169,27 @@ async function runBatches(full: boolean): Promise<void> {
   throw new BackfillError('批次數量異常', 500);
 }
 
-async function drain(full: boolean, manual: boolean): Promise<boolean> {
-  let next: { full: boolean } | null = { full };
+/** 計時器可能略早觸發 */
+const TIMER_SLACK_MS = 1000;
+
+async function drain(first: Round, manual: boolean): Promise<boolean> {
+  let next: Round | null = first;
+  let completed = true;
   while (next) {
-    const round: { full: boolean } = next;
+    const round: Round = next;
     queued = null;
+    const startedAt = Date.now();
     set({ phase: 'running', full: round.full, processed: 0, error: null });
     try {
-      await runBatches(round.full);
+      await runBatches(round);
+      completed = true;
     } catch (error) {
+      if (error instanceof TargetChangedError) {
+        completed = false;
+        set({ phase: 'idle' });
+        next = queued;
+        continue;
+      }
       lastFailed = round;
       const status = error instanceof BackfillError ? error.status : 0;
       // 沒有管理權限的宿主或登入過期：自動觸發不打擾使用者
@@ -140,12 +200,22 @@ async function drain(full: boolean, manual: boolean): Promise<boolean> {
       });
       return false;
     }
-    if (round.full) set({ lastFullAt: Date.now() });
+    updatePending(round.base, (entry) => {
+      // 同一目標還有排隊的一輪時，紀錄改記那一輪，關分頁也不會漏掉
+      if (queued?.base === round.base) entry.run = { full: queued.full };
+      else delete entry.run;
+      // 排定時間之後才開始的一輪，等同已經補跑過
+      if ((entry.recheckAt ?? Infinity) <= startedAt + TIMER_SLACK_MS) {
+        delete entry.recheckAt;
+      }
+    });
+    if (round.full) {
+      set({ lastFullAt: Date.now(), lastFullBase: round.base });
+    }
     next = queued;
   }
-  storage()?.removeItem(PENDING_KEY);
-  set({ phase: 'done' });
-  return true;
+  if (completed) set({ phase: 'done' });
+  return completed;
 }
 
 /**
@@ -155,13 +225,27 @@ async function drain(full: boolean, manual: boolean): Promise<boolean> {
 export function requestPublicRefsRebuild(
   options: { full?: boolean; manual?: boolean } = {}
 ): Promise<boolean> {
+  const base = getApiBase();
   const full = options.full === true;
-  markPending();
   if (current) {
-    queued = { full: full || queued?.full === true };
+    queued = {
+      base,
+      full: full || (queued?.base === base && queued.full),
+    };
+    updatePending(base, (entry) => {
+      entry.run = { full: full || entry.run?.full === true };
+    });
     return current;
   }
-  current = drain(full, options.manual === true).finally(() => {
+  // 中斷過的完整重建，續跑時仍是完整重建
+  const round = {
+    base,
+    full: full || readPending()[base]?.run?.full === true,
+  };
+  updatePending(base, (entry) => {
+    entry.run = { full: round.full };
+  });
+  current = drain(round, options.manual === true).finally(() => {
     current = null;
   });
   return current;
@@ -169,32 +253,66 @@ export function requestPublicRefsRebuild(
 
 let recheckTimer: ReturnType<typeof setTimeout> | null = null;
 
-export function cancelPublicRefsRecheck(): void {
+function clearRecheckTimer(): void {
   if (recheckTimer) clearTimeout(recheckTimer);
   recheckTimer = null;
   if (state.recheckPending) set({ recheckPending: false });
 }
 
-/** 排定稍後再補跑一輪；計時不隨後台分頁切換而取消 */
-export function schedulePublicRefsRecheck(delayMs: number): void {
-  cancelPublicRefsRecheck();
+function armRecheck(base: string, delayMs: number): void {
+  clearRecheckTimer();
   set({ recheckPending: true });
   recheckTimer = setTimeout(() => {
     recheckTimer = null;
     set({ recheckPending: false });
-    void requestPublicRefsRebuild({ manual: true });
+    // 環境已切換就不跑，紀錄留給原本的環境
+    if (getApiBase() === base) {
+      void requestPublicRefsRebuild({ manual: true });
+    }
   }, delayMs);
 }
 
-export function retryPublicRefs(): Promise<boolean> {
-  return requestPublicRefsRebuild({ full: lastFailed.full, manual: true });
+/** 取消目前環境排定的補跑 */
+export function cancelPublicRefsRecheck(): void {
+  clearRecheckTimer();
+  updatePending(getApiBase(), (entry) => {
+    delete entry.recheckAt;
+  });
 }
 
-/** 上次沒跑完時接著補缺 */
-export function resumePublicRefs(): void {
-  if (!current && storage()?.getItem(PENDING_KEY)) {
-    void requestPublicRefsRebuild();
+/**
+ * 排定稍後再補跑一輪。計時不隨後台分頁切換而取消；分頁關掉時留在紀錄裡，
+ * 下次進後台補上。
+ */
+export function schedulePublicRefsRecheck(delayMs: number): void {
+  const base = getApiBase();
+  updatePending(base, (entry) => {
+    entry.recheckAt = Date.now() + delayMs;
+  });
+  armRecheck(base, delayMs);
+}
+
+export function retryPublicRefs(): Promise<boolean> {
+  if (lastFailed && lastFailed.base !== getApiBase()) {
+    set({ phase: 'idle', error: null });
+    return Promise.resolve(false);
   }
+  return requestPublicRefsRebuild({
+    full: lastFailed?.full === true,
+    manual: true,
+  });
+}
+
+/** 上次沒跑完或沒補跑到的，接著做 */
+export function resumePublicRefs(): void {
+  const base = getApiBase();
+  const entry = readPending()[base];
+  if (!entry) return;
+  const remaining =
+    entry.recheckAt === undefined ? null : entry.recheckAt - Date.now();
+  if (remaining !== null && remaining > 0) armRecheck(base, remaining);
+  const overdue = remaining !== null && remaining <= 0;
+  if (!current && (entry.run || overdue)) void requestPublicRefsRebuild();
 }
 
 /** 寫入端點的回應內容；需要重建時在背景啟動 */
@@ -223,11 +341,11 @@ export async function trackPublicRefs(
 
 /** 測試用：回到初始狀態 */
 export function resetPublicRefs(delay?: (ms: number) => Promise<void>): void {
-  cancelPublicRefsRecheck();
+  clearRecheckTimer();
   state = INITIAL;
   current = null;
   queued = null;
-  lastFailed = { full: false };
+  lastFailed = null;
   listeners.clear();
   storage()?.removeItem(PENDING_KEY);
   if (delay) wait = delay;

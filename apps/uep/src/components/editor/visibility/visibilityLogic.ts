@@ -165,6 +165,28 @@ export function computeAffected(
   });
 }
 
+/** 單頁直接公開前需要先確認的狀態 */
+export const needsPublishConfirm = (flags: PageFlags) =>
+  cautionLabels(flags).length > 0 || flags.pristineOnly;
+
+/** 確認視窗內容：這一頁的狀態，以及公開後訪客實際看得到什麼 */
+export function publishConfirmText(
+  title: string,
+  input: HintInput,
+  envLabel: string
+): string {
+  const labels = [
+    ...cautionLabels(input.flags),
+    ...(input.flags.pristineOnly ? ['純潔者限定'] : []),
+  ];
+  return [
+    `目標：${envLabel}。`,
+    `「${title}」目前的狀態：${labels.join('、')}。`,
+    ...visibilityHints(input),
+    '仍要設為公開嗎？',
+  ].join('');
+}
+
 export interface HintInput {
   isPublic: boolean;
   alwaysPublic: boolean;
@@ -178,6 +200,20 @@ export interface HintInput {
   }>;
 }
 
+export function hintInput(rows: PageRowView[], row: PageRowView): HintInput {
+  return {
+    isPublic: row.isPublic,
+    alwaysPublic: row.alwaysPublic,
+    guestReadable: row.guestReadable,
+    flags: row.flags,
+    ancestors: ancestorsOf(rows, row.id).map((a) => ({
+      guestReadable: a.guestReadable,
+      alwaysPublic: a.alwaysPublic,
+      hidden: a.flags.hidden,
+    })),
+  };
+}
+
 /** 單頁公開開關下方的提示，只列與這一頁有關的 */
 export function visibilityHints(input: HintInput): string[] {
   const { flags, isPublic, alwaysPublic, guestReadable } = input;
@@ -189,6 +225,11 @@ export function visibilityHints(input: HintInput): string[] {
     flags.draft && '草稿即使公開，訪客也看不到。',
   ].filter((v): v is string => !!v);
   out.push(...blockers);
+  if (flags.hidden && blockers.length === 0 && !alwaysPublic) {
+    out.push(
+      '隱藏頁公開後，網站清單上仍不顯示它，但內容已對訪客開放，直接呼叫資料介面就讀得到。'
+    );
+  }
 
   if (flags.requiresFlags && blockers.length === 0 && !alwaysPublic) {
     out.push(
@@ -204,6 +245,8 @@ export function visibilityHints(input: HintInput): string[] {
       out.push('劇透設定若維持完全封存，公開後訪客仍看不到這首歌。');
     }
   }
+  // 訪客本來就看不到的頁面，不再說明它在清單與網址上的呈現
+  if (blockers.length > 0) return out;
   if (input.ancestors.length > 0 && !alwaysPublic) {
     out.push('公開後，訪客會從網址看到這一頁上層各層的路徑名稱。');
   }

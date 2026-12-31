@@ -24,6 +24,105 @@ import {
 import type { Env, PageRow } from './types';
 import { isGuestRestrictionEnabled } from './viewer-access';
 
+/** 資料變動時收回放行紀錄的 trigger（migration 0036） */
+export const REVOCATION_TRIGGERS = [
+  'pages_public_refs_insert',
+  'pages_public_refs_update',
+  'pages_public_refs_delete',
+  'homepage_public_refs_insert',
+  'homepage_public_refs_update',
+  'homepage_public_refs_delete',
+] as const;
+
+export interface RevocationStatus {
+  ready: boolean;
+  /** 缺少的 trigger 名稱；狀態列缺少時為 `public_refs_state` */
+  missing: string[];
+}
+
+/** 收回機制是否完整。缺任何一項，放行紀錄就可能不會隨內容變動收回 */
+export async function checkRevocation(
+  db: D1Database
+): Promise<RevocationStatus> {
+  const { results } = await db
+    .prepare(
+      `SELECT name FROM sqlite_master WHERE type = 'trigger'
+       AND name IN (${marks([...REVOCATION_TRIGGERS])})`
+    )
+    .bind(...REVOCATION_TRIGGERS)
+    .all<{ name: string }>();
+  const present = new Set((results || []).map((row) => row.name));
+  const missing: string[] = REVOCATION_TRIGGERS.filter(
+    (name) => !present.has(name)
+  );
+  let state: unknown = null;
+  try {
+    state = await db
+      .prepare('SELECT 1 AS ok FROM public_refs_state WHERE id = 1')
+      .first();
+  } catch (error) {
+    if (!(error instanceof Error && /no such table/i.test(error.message))) {
+      throw error;
+    }
+  }
+  if (!state) missing.push('public_refs_state');
+  return { ready: missing.length === 0, missing };
+}
+
+export class RevocationIncompleteError extends Error {
+  constructor(readonly missing: string[]) {
+    super(
+      `資料庫裡「內容變動時自動收回公開檔案」的機制不完整，請先補跑資料庫更新（缺少：${missing.join('、')}）`
+    );
+    this.name = 'RevocationIncompleteError';
+  }
+}
+
+/**
+ * 寫入放行紀錄前的檢查。不完整時一併清空現有紀錄：缺少 trigger 期間的
+ * 內容變動沒有收回它們，修復之後也不能沿用。
+ */
+export async function assertRevocation(db: D1Database): Promise<void> {
+  const { ready, missing } = await checkRevocation(db);
+  if (ready) return;
+  try {
+    await db.prepare('DELETE FROM public_asset_refs').run();
+  } catch (error) {
+    console.error('清空公開資產引用失敗：', error);
+  }
+  throw new RevocationIncompleteError(missing);
+}
+
+const READY_TTL_MS = 60_000;
+/** 不完整的結果快取短一些，修復後很快恢復放行 */
+const NOT_READY_TTL_MS = 10_000;
+let revocationCache: { ready: boolean; at: number } | null = null;
+
+export function resetRevocationCache(): void {
+  revocationCache = null;
+}
+
+/**
+ * 資產端點用：isolate 內快取，避免每個請求都查 `sqlite_master`。
+ * 檢查本身失敗時視為不完整，且不快取。
+ */
+export async function isRevocationReady(db: D1Database): Promise<boolean> {
+  const now = Date.now();
+  if (revocationCache) {
+    const ttl = revocationCache.ready ? READY_TTL_MS : NOT_READY_TTL_MS;
+    if (now - revocationCache.at < ttl) return revocationCache.ready;
+  }
+  try {
+    const { ready, missing } = await checkRevocation(db);
+    if (!ready) console.error('公開檔案收回機制不完整：', missing);
+    revocationCache = { ready, at: now };
+    return ready;
+  } catch (error) {
+    console.error('檢查公開檔案收回機制失敗：', error);
+    return false;
+  }
+}
+
 /** 站台首頁的 owner 鍵；頁面 id 一律是 `area/slug`，不會重疊 */
 export const HOMEPAGE_OWNER = 'site:homepage';
 
@@ -104,6 +203,7 @@ async function rebuildOwners(
   const db = env.CONTENT_DB;
   const unique = [...new Set(owners)];
   if (unique.length === 0) return { refs: 0, applied: true };
+  await assertRevocation(db);
   const seen = await generation(db);
 
   const context = createGuestContext(db);
@@ -285,6 +385,7 @@ export async function backfillPublicRefs(
   { cursor, limit, area, onlyMissing }: BackfillOptions
 ): Promise<BackfillResult> {
   const db = env.CONTENT_DB;
+  await assertRevocation(db);
   const parsed = cursor ? CURSOR.exec(cursor) : null;
   const started = parsed ? Number(parsed[1]) : await generation(db);
   const missing = parsed ? parsed[2] === '1' : onlyMissing;

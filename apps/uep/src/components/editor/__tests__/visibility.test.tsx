@@ -16,6 +16,8 @@ import PagesPanel from '../visibility/PagesPanel';
 import { resetPublicRefs } from '../publicRefs';
 import { collectAssetKeys, fetchAsGuest } from '../visibility/guestPreview';
 import RestrictionPanel from '../visibility/RestrictionPanel';
+import SourcePagesField from '../SourcePagesField';
+import { putVisibility } from '../visibility/visibilityApi';
 import {
   computeAffected,
   buildRows,
@@ -194,7 +196,11 @@ function stubApi() {
 }
 
 beforeEach(() => {
-  (window as any).__uepToast = { success: vi.fn(), error: vi.fn() };
+  (window as any).__uepToastManager = { success: vi.fn(), error: vi.fn() };
+  (window as any).__uepDialogManager = {
+    confirm: vi.fn().mockResolvedValue(true),
+  };
+  localStorage.clear();
 });
 
 afterEach(() => {
@@ -259,29 +265,200 @@ describe('PagesPanel 批次確認', () => {
   });
 });
 
+/** 啟用分頁用的端點；`state` 是開關讀取端點回傳的內容 */
+function stubSwitch(state: unknown) {
+  const puts: unknown[] = [];
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') puts.push(JSON.parse(String(init.body)));
+      return new Response(
+        JSON.stringify({
+          ok: true,
+          data: url.includes('guest-restriction')
+            ? state
+            : { pages: [], publicUnderPrivate: [] },
+        })
+      );
+    })
+  );
+  return puts;
+}
+
+const switchEnv = (value: string) => {
+  document.cookie = `uep-test-api-url=${value}; Path=/`;
+};
+
 describe('啟用開關', () => {
+  const READY = { ready: true, missing: [] };
+
+  beforeEach(() => resetPublicRefs());
+  afterEach(() => {
+    document.cookie = 'uep-test-api-url=; Path=/; Max-Age=0';
+  });
+
+  const enableButton = () =>
+    screen.getByRole('button', { name: '啟用訪客限制' });
+
   it('清單未完整重建時，要先勾選確認才能啟用', async () => {
-    resetPublicRefs();
+    stubSwitch({ enabled: false, revocation: READY });
+    render(<RestrictionPanel />);
+    await screen.findByText('未啟用');
+    expect(enableButton()).toBeDisabled();
+    fireEvent.click(screen.getByLabelText(/仍要啟用/));
+    expect(enableButton()).toBeEnabled();
+  });
+
+  it.each([
+    [
+      '機制不完整',
+      { ready: false, missing: ['pages_public_refs_update'] },
+      /缺少：pages_public_refs_update/,
+    ],
+    ['伺服器沒有回報', undefined, /無法確認資料庫的自動收回機制/],
+  ])('%s時不能啟用', async (_name, revocation, message) => {
+    stubSwitch({ enabled: false, revocation });
+    render(<RestrictionPanel />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    fireEvent.click(screen.getByLabelText(/仍要啟用/));
+    expect(enableButton()).toBeDisabled();
+  });
+
+  it('確認視窗標明目標環境', async () => {
+    stubSwitch({ enabled: true, revocation: READY });
+    const confirm = vi.fn().mockResolvedValue(false);
+    (window as any).__uepDialogManager = { confirm };
+    render(<RestrictionPanel />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: '停用訪客限制' })
+    );
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(confirm.mock.calls[0][0]).toContain('目標：本機環境');
+  });
+
+  it('確認期間環境被切換就不送出', async () => {
+    const puts = stubSwitch({ enabled: true, revocation: READY });
+    const confirm = vi.fn(async () => {
+      switchEnv('https://eternity-content-api-test.ptyc4076.workers.dev');
+      return true;
+    });
+    (window as any).__uepDialogManager = { confirm };
+    render(<RestrictionPanel />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: '停用訪客限制' })
+    );
+    await waitFor(() =>
+      expect((window as any).__uepToastManager.error).toHaveBeenCalled()
+    );
+    expect(puts).toEqual([]);
+  });
+});
+
+describe('單頁切換與寫入結果', () => {
+  it('草稿頁設為公開前先確認，取消就不寫入', async () => {
+    const puts = stubApi();
+    const confirm = vi.fn().mockResolvedValue(false);
+    (window as any).__uepDialogManager = { confirm };
+    render(<PagesPanel />);
+    fireEvent.click(
+      await screen.findByRole('switch', {
+        name: 'history/a/draft 對訪客公開',
+      })
+    );
+    await waitFor(() => expect(confirm).toHaveBeenCalled());
+    expect(confirm.mock.calls[0][0]).toContain('草稿即使公開');
+    expect(puts).toEqual([]);
+  });
+
+  it.each([
+    ['回應不是 JSON', () => new Response('<html>', { status: 200 })],
+    [
+      '閘道錯誤',
+      () => new Response('{"ok":false,"error":"Proxy"}', { status: 502 }),
+    ],
+  ])('%s：回報結果未確認並重讀', async (_name, reply) => {
+    stubApi();
+    const normal = globalThis.fetch;
+    const reads = vi.fn();
     vi.stubGlobal(
       'fetch',
-      vi.fn(
-        async (url: string) =>
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') return reply();
+        if (String(url).includes('/api/admin/visibility')) reads();
+        return normal(url, init);
+      })
+    );
+    render(<PagesPanel />);
+    fireEvent.click(
+      await screen.findByRole('switch', { name: 'history/a 對訪客公開' })
+    );
+    const toast = (window as any).__uepToastManager.error;
+    await waitFor(() =>
+      expect(toast).toHaveBeenCalledWith('結果未確認，已重新讀取目前狀態')
+    );
+    expect(toast.mock.calls.join()).not.toContain('沒有任何頁面被變更');
+    expect(reads).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('單頁寫入回報清單過期', () => {
+  it('寫入成功但要求重建時，接著觸發重建', async () => {
+    resetPublicRefs();
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        calls.push(url);
+        return new Response(
+          JSON.stringify(
+            url.includes('backfill')
+              ? { ok: true, data: { processed: 0, done: true } }
+              : {
+                  ok: true,
+                  data: { changed: ['history/a'] },
+                  publicRefsStale: true,
+                }
+          )
+        );
+      })
+    );
+    expect(await putVisibility(['history/a'], true)).toEqual({
+      status: 'ok',
+      changed: 1,
+    });
+    await waitFor(() =>
+      expect(calls).toContain('/api/admin/public-refs/backfill')
+    );
+  });
+});
+
+describe('來源頁清單載入', () => {
+  it('讀取失敗後下次開啟會重抓', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response('{"ok":false}', { status: 401 }))
+      .mockImplementation(
+        async () =>
           new Response(
             JSON.stringify({
               ok: true,
-              data: url.includes('guest-restriction')
-                ? { enabled: false }
-                : { pages: [], publicUnderPrivate: [] },
+              data: [{ id: 'history/a', title: '甲頁', pageType: 'story' }],
             })
           )
-      )
+      );
+    vi.stubGlobal('fetch', fetchMock);
+    render(
+      <SourcePagesField value={undefined} onChange={vi.fn()} apiBase="" />
     );
-    render(<RestrictionPanel />);
-    await screen.findByText('未啟用');
-    const button = screen.getByRole('button', { name: '啟用訪客限制' });
-    expect(button).toBeDisabled();
-    fireEvent.click(screen.getByLabelText(/仍要啟用/));
-    expect(button).toBeEnabled();
+    const toggle = () =>
+      fireEvent.click(screen.getByRole('button', { name: /指定來源頁|收合/ }));
+
+    toggle();
+    await screen.findByText('無法載入頁面清單');
+    toggle();
+    toggle();
+    await screen.findByRole('button', { name: /甲頁/ });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 });
 

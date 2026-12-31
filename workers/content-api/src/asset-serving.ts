@@ -8,6 +8,7 @@
 
 import { requireJwtOrApiToken } from './auth';
 import { verifyMediaToken } from './media-token';
+import { isRevocationReady } from './public-refs';
 import { loginRequiredResponse, readGuestRestriction } from './viewer-access';
 import type { Env } from './types';
 
@@ -38,6 +39,8 @@ async function resolveGrant(
   }
   if (await requireJwtOrApiToken(request, env)) return 'private';
   if (key === null) return null;
+  // 收回機制不完整時，現有的放行紀錄不可信
+  if (!(await isRevocationReady(env.CONTENT_DB))) return null;
   try {
     const ref = await env.CONTENT_DB.prepare(
       'SELECT 1 AS ok FROM public_asset_refs WHERE asset_key = ? LIMIT 1'

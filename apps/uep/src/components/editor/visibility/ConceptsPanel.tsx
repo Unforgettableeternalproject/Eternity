@@ -13,6 +13,7 @@ export const REASON_LABELS: Record<string, string> = {
   hidden: '最新版本把條目設為隱藏',
   page_closed: '整個條目頁未對訪客開放（草稿、鎖定或頁面解鎖條件）',
   block_hidden: '條目區塊被設為隱藏',
+  unnamed: '條目沒有名稱，訪客清單不顯示',
 };
 
 interface ReportPage {

@@ -13,19 +13,24 @@ export function useHistoryTree(apiBase: string) {
   const [tree, setTree] = useState<PickerPageNode[]>([]);
   const [loading, setLoading] = useState(false);
   const loaded = useRef(false);
+  const pending = useRef(false);
 
   const load = useCallback(async () => {
-    if (loaded.current) return;
-    loaded.current = true;
+    if (loaded.current || pending.current) return;
+    pending.current = true;
     setLoading(true);
     try {
       const res = await adminRead(`${apiBase}/api/content/history/tree`);
       const json = await res.json();
-      if (json.ok) setTree(json.data || []);
+      // 只有成功才記為已載入；失敗（含登入過期）下次開啟重抓
+      if (json.ok) {
+        setTree(json.data || []);
+        loaded.current = true;
+      }
     } catch {
       // 清單留空，下次開啟再試
-      loaded.current = false;
     } finally {
+      pending.current = false;
       setLoading(false);
     }
   }, [apiBase]);

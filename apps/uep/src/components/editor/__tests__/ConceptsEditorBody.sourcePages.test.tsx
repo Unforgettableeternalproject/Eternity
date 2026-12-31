@@ -1,7 +1,13 @@
 /** 條目與版本的 `sourcePageIds`：四種內容模型在編輯流程中不得遺失 */
 import '@testing-library/jest-dom/vitest';
 import React from 'react';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import {
+  render,
+  screen,
+  fireEvent,
+  cleanup,
+  waitFor,
+} from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import ConceptsEditorBody, {
@@ -220,5 +226,126 @@ describe('舊格式時間軸的轉換', () => {
     });
 
     expect(saved().periods[0]).toMatchObject(kept);
+  });
+});
+
+describe('搬動條目與版本時來源頁跟著走', () => {
+  beforeEach(() => {
+    (window as any).__uepDialogManager = {
+      confirm: vi.fn().mockResolvedValue(true),
+    };
+  });
+
+  const twoGroups = () => ({
+    variants: [
+      {
+        id: 'default',
+        label: 'DEFAULT',
+        subcategories: [
+          {
+            label: '分類',
+            groups: [
+              { label: '', entries: [] },
+              { label: '甲', entries: [entry({ name: '甲-1' })] },
+            ],
+          },
+        ],
+      },
+    ],
+  });
+  const folder = (name: string) =>
+    Array.from(
+      document.querySelectorAll<HTMLElement>('.ced-browser-folder')
+    ).find((el) => el.textContent!.includes(name))!;
+  const groupsOf = (data: any) => data.variants[0].subcategories[0].groups;
+
+  function expectKept(moved: any) {
+    expect(moved.name).toBe('甲-1');
+    expect(moved.sourcePageIds).toEqual(SOURCE);
+    expect(moved.revisions[0].sourcePageIds).toEqual(['history/passage/b']);
+  }
+
+  it('跨群組拖曳', () => {
+    const saved = open('dossier', 'dossier', twoGroups(), '');
+    fireEvent.click(folder('甲'));
+    const dataTransfer = { setData: vi.fn(), setDragImage: vi.fn() };
+    const file = document.querySelector<HTMLElement>('.ced-browser-file')!;
+    fireEvent.dragStart(file, { dataTransfer });
+    fireEvent.drop(folder('(預設)'), { dataTransfer });
+
+    const groups = groupsOf(saved());
+    expect(groups[1].entries).toEqual([]);
+    expectKept(groups[0].entries[0]);
+  });
+
+  it('刪除群組後併入預設群組', async () => {
+    const saved = open('dossier', 'dossier', twoGroups(), '');
+    fireEvent.click(folder('甲').querySelector('.ced-browser-file-del')!);
+
+    await waitFor(() =>
+      expect(document.querySelectorAll('.ced-browser-folder')).toHaveLength(1)
+    );
+    expectKept(groupsOf(saved())[0].entries[0]);
+  });
+
+  const twoRevisions = () => ({
+    profiles: [
+      {
+        name: '乙',
+        categories: [],
+        avatar: '',
+        basic: {},
+        sections: [],
+        revisions: [
+          {
+            id: 'r1',
+            gate: null,
+            sourcePageIds: ['history/passage/b'],
+            patch: { set: { name: '乙之一' } },
+          },
+          {
+            id: 'r2',
+            gate: null,
+            sourcePageIds: ['history/passage/c'],
+            patch: {},
+          },
+        ],
+      },
+    ],
+  });
+  const revisionsOf = (data: any) =>
+    data.profiles[0].revisions.map((r: any) => [r.id, r.sourcePageIds[0]]);
+
+  function openRevisions() {
+    const saved = open('browser', 'browser_profile', twoRevisions(), '0');
+    fireEvent.click(document.querySelector('.ced-rev-open-btn')!);
+    return saved;
+  }
+
+  it('版本上下移', () => {
+    const saved = openRevisions();
+    fireEvent.click(screen.getAllByTitle('下移')[0]);
+    expect(revisionsOf(saved())).toEqual([
+      ['r2', 'history/passage/c'],
+      ['r1', 'history/passage/b'],
+    ]);
+    fireEvent.click(screen.getAllByTitle('上移')[1]);
+    expect(revisionsOf(saved())).toEqual([
+      ['r1', 'history/passage/b'],
+      ['r2', 'history/passage/c'],
+    ]);
+  });
+
+  it('複製上一版只帶 patch，目標版本保留自己的來源頁', async () => {
+    const saved = openRevisions();
+    fireEvent.click(screen.getByText('r2'));
+    fireEvent.click(screen.getByRole('button', { name: /複製上一版/ }));
+
+    await waitFor(() =>
+      expect(saved().profiles[0].revisions[1].patch).toEqual({
+        set: { name: '乙之一' },
+      })
+    );
+    expect(revisionsOf(saved())[1]).toEqual(['r2', 'history/passage/c']);
   });
 });

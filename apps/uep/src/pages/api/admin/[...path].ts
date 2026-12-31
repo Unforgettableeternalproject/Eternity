@@ -31,6 +31,16 @@ const handler: APIRoute = async ({ request, cookies, params, url }) => {
   if (!params.path || !ALLOWED.has(params.path)) {
     return json({ ok: false, error: 'Not found' }, 404);
   }
+  // 寫入請求只收本站自己發出的 JSON：跨站表單帶得上 cookie，但帶不出這兩項
+  if (request.method !== 'GET') {
+    if (request.headers.get('Origin') !== url.origin) {
+      return json({ ok: false, error: '不接受其他網站發出的請求' }, 403);
+    }
+    const type = request.headers.get('Content-Type') ?? '';
+    if (type.split(';')[0].trim().toLowerCase() !== 'application/json') {
+      return json({ ok: false, error: '請求內容必須是 JSON' }, 415);
+    }
+  }
   const contentApi = getApiBase(
     cookies.get(TEST_MODE_COOKIE_NAME)?.value ?? null
   );

@@ -103,10 +103,13 @@ export default function PageVisibilityControl({
   const toggle = async (next: boolean) => {
     setSaving(true);
     const res = await putVisibility([pageId], next);
-    if (!res.ok) {
-      getToast().error(`公開設定失敗：${res.error || '未知錯誤'}`);
+    if (res.status === 'rejected') {
+      getToast().error(`公開設定失敗：${res.error}`);
     }
     await load();
+    if (res.status === 'unconfirmed') {
+      getToast().error('結果未確認，已重新讀取目前狀態');
+    }
     setSaving(false);
   };
 
@@ -136,7 +139,7 @@ export default function PageVisibilityControl({
       <div className="pvc-hint">
         {row.alwaysPublic
           ? '各區首頁與更新公告固定公開，無法切換。'
-          : '立即生效，不需要按儲存，也不會跟著版本還原或同步。'}
+          : '立即寫入，不需要按儲存，也不會跟著版本還原或同步。限制啟用時，訪客看到的清單最長約一分鐘後才更新；取消公開後，已快取的圖片與音檔最長約五分鐘內仍開得到。'}
       </div>
       <div
         className={`pvc-state${row.guestReadable ? ' pvc-state--open' : ''}`}

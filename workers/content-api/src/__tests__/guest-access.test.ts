@@ -13,6 +13,13 @@ import {
 
 import adminVisibilitySource from '../admin-visibility.ts?raw';
 import { signJwt } from '../auth';
+import { flattenConcepts } from '../guest-concepts';
+import {
+  REVOCATION_TRIGGERS,
+  assertRevocation,
+  isRevocationReady,
+  resetRevocationCache,
+} from '../public-refs';
 import guestViewSource from '../guest-view.ts?raw';
 import guestContract from './fixtures/guest-contract.json';
 import indexSource from '../index.ts?raw';
@@ -24,6 +31,7 @@ import {
   expireGuestRestrictionCache,
   readGuestRestriction,
   isGuestRestrictionEnabled,
+  parseGuestRestriction,
   resetGuestRestrictionCache,
 } from '../viewer-access';
 
@@ -97,6 +105,7 @@ async function token(
 
 async function setRestriction(value: boolean | null) {
   resetGuestRestrictionCache();
+  resetRevocationCache();
   await db()
     .prepare("DELETE FROM uep_settings WHERE key = 'guest_restriction'")
     .run();
@@ -1817,18 +1826,177 @@ describe('/api/admin/guest-restriction', () => {
 
   it('寫入後回傳目前值並立即在本 isolate 生效', async () => {
     const auth = await admin();
+    const revocation = { ready: true, missing: [] };
     expect((await call(PATH, { token: auth })).json.data).toEqual({
       enabled: false,
+      revocation,
     });
     expect(await isGuestRestrictionEnabled(db())).toBe(false);
     const on = await put({ enabled: true });
-    expect(on.json.data).toEqual({ enabled: true });
+    expect(on.json.data).toEqual({ enabled: true, revocation });
     expect(await stored()).toBe('true');
     expect(await isGuestRestrictionEnabled(db())).toBe(true);
     expect((await put({ enabled: false })).json.data).toEqual({
       enabled: false,
+      revocation,
     });
     expect(await isGuestRestrictionEnabled(db())).toBe(false);
+  });
+
+  it('後台顯示與實際判定對同一個值解讀一致', async () => {
+    const auth = await admin();
+    for (const [raw, expected] of [
+      ['true\n', true],
+      [' true ', true],
+      ['"true"', false],
+      ['TRUE', false],
+    ] as const) {
+      await db()
+        .prepare(
+          `INSERT OR REPLACE INTO uep_settings (key, value, updated_at)
+           VALUES ('guest_restriction', ?, datetime('now'))`
+        )
+        .bind(raw)
+        .run();
+      resetGuestRestrictionCache();
+      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const shown = (await call(PATH, { token: auth })).json.data.enabled;
+      expect(shown, JSON.stringify(raw)).toBe(expected);
+      expect(await isGuestRestrictionEnabled(db())).toBe(expected);
+      expect(parseGuestRestriction(raw) === true).toBe(expected);
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('收回機制不完整', () => {
+  const RESTRICTION = '/api/admin/guest-restriction';
+  const BACKFILL = '/api/admin/public-refs/backfill';
+  const KEY = 'images/open.png';
+  const admin = () => token('super_admin', 'boss');
+  const refCount = async () =>
+    (await db()
+      .prepare('SELECT COUNT(*) AS cnt FROM public_asset_refs')
+      .first<{ cnt: number }>())!.cnt;
+
+  beforeEach(async () => {
+    await reset();
+    await db().prepare('DELETE FROM public_asset_refs').run();
+    await testEnv.ASSETS_BUCKET.put(KEY, 'x');
+    await seed({
+      id: 'history/open',
+      isPublic: true,
+      content: rich(`<img src="/api/assets/${KEY}">`),
+    });
+  });
+
+  /** 暫時移除指定 trigger，結束後照原定義建回 */
+  async function without(name: string, run: () => Promise<void>) {
+    const row = await db()
+      .prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?")
+      .bind(name)
+      .first<{ sql: string }>();
+    await db().prepare(`DROP TRIGGER ${name}`).run();
+    resetRevocationCache();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      await run();
+    } finally {
+      spy.mockRestore();
+      await db().prepare(row!.sql).run();
+      resetRevocationCache();
+    }
+  }
+
+  const backfill = async () =>
+    call(BACKFILL, { method: 'POST', token: await admin(), body: {} });
+  const enable = async (enabled: boolean) =>
+    call(RESTRICTION, {
+      method: 'PUT',
+      token: await admin(),
+      body: { enabled },
+    });
+
+  it('六個 trigger 都在時可啟用、重建與放行', async () => {
+    expect((await enable(true)).status).toBe(200);
+    expect((await backfill()).status).toBe(200);
+    expect(await refCount()).toBe(1);
+    expect((await call(`/api/assets/${KEY}`)).status).toBe(200);
+  });
+
+  it.each([...REVOCATION_TRIGGERS])('缺少 %s 時不得啟用', async (name) => {
+    await without(name, async () => {
+      const res = await enable(true);
+      expect(res.status).toBe(409);
+      expect(res.json.error).toContain(name);
+      const state = await call(RESTRICTION, { token: await admin() });
+      expect(state.json.data).toEqual({
+        enabled: false,
+        revocation: { ready: false, missing: [name] },
+      });
+      expect((await enable(false)).status).toBe(200);
+    });
+  });
+
+  it('開關已開啟時：不寫入放行，既有放行不算數', async () => {
+    await setRestriction(true);
+    expect((await backfill()).status).toBe(200);
+    expect((await call(`/api/assets/${KEY}`)).status).toBe(200);
+
+    await without('pages_public_refs_update', async () => {
+      // 既有紀錄還在，資產端點仍不放行
+      expect(await refCount()).toBe(1);
+      expect((await call(`/api/assets/${KEY}`)).status).toBe(403);
+
+      const res = await backfill();
+      expect(res.status).toBe(409);
+      expect(res.json.error).toContain('pages_public_refs_update');
+      expect(await refCount()).toBe(0);
+
+      const write = await call('/api/admin/visibility', {
+        method: 'PUT',
+        token: await admin(),
+        body: { ids: ['history/open'], isPublic: true },
+      });
+      expect(write.status).toBe(200);
+      expect(await refCount()).toBe(0);
+    });
+  });
+
+  it('檢查本身失敗時不清空放行紀錄', async () => {
+    expect((await backfill()).status).toBe(200);
+    const statements: string[] = [];
+    const flaky = {
+      prepare(sql: string) {
+        statements.push(sql);
+        const fail = async () => {
+          throw new Error('D1_ERROR: network');
+        };
+        return { bind: () => ({ all: fail }), all: fail };
+      },
+    } as unknown as D1Database;
+    await expect(assertRevocation(flaky)).rejects.toThrow('network');
+    expect(statements.join()).not.toContain('DELETE');
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    expect(await isRevocationReady(flaky)).toBe(false);
+    spy.mockRestore();
+  });
+
+  it('狀態列缺少也視為不完整', async () => {
+    await db().prepare('DELETE FROM public_refs_state').run();
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const res = await enable(true);
+      expect(res.status).toBe(409);
+      expect(res.json.error).toContain('public_refs_state');
+    } finally {
+      spy.mockRestore();
+      await db()
+        .prepare(
+          'INSERT INTO public_refs_state (id, generation, dependents) VALUES (1, 0, 0)'
+        )
+        .run();
+    }
   });
 });
 
@@ -1917,6 +2085,94 @@ describe('/api/admin/concepts-visibility', () => {
       expect(guest.text).not.toContain(entry.label);
     }
   });
+
+  it.each([
+    [
+      'dossier',
+      'dossier',
+      {
+        variants: [
+          {
+            id: 'default',
+            label: 'D',
+            subcategories: [
+              {
+                label: '',
+                groups: [
+                  {
+                    label: '',
+                    entries: [
+                      { name: '甲', sourcePageIds: ['history/open'] },
+                      { name: '', sourcePageIds: ['history/open'] },
+                    ],
+                  },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+    [
+      'browser',
+      'browser_profile',
+      {
+        profiles: [
+          { name: '甲', sourcePageIds: ['history/open'] },
+          { sourcePageIds: ['history/open'] },
+        ],
+      },
+    ],
+    [
+      'chrono',
+      'chronograph',
+      {
+        fieldDefs: [],
+        periods: [{ year: '', sourcePageIds: ['history/open'] }],
+      },
+    ],
+    [
+      'diff',
+      'diff_table',
+      {
+        subcategories: [
+          {
+            label: '',
+            sections: [
+              {
+                label: '',
+                entries: [
+                  { term: '甲', sourcePageIds: ['history/open'] },
+                  { term: '', sourcePageIds: ['history/open'] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  ] as const)(
+    '%s：報表算可見的條目數與訪客視圖相同',
+    async (stack, type, data) => {
+      await seed({ id: 'history/open', isPublic: true });
+      await seed({
+        id: 'concepts/p',
+        type: 'type',
+        metadata: { stack_style: stack },
+        content: [{ id: 'c', type, content: JSON.stringify(data) }],
+      });
+      const res = await call(PATH, {
+        token: await token('super_admin', 'boss'),
+      });
+      const [page] = res.json.data.pages;
+      const view = flattenConcepts(data as never, stack, {
+        flags: { has: () => false } as never,
+        isReadableSource: (id) => id === 'history/open',
+      });
+      expect(page.total - page.hidden.length).toBe(view.entryCount);
+      for (const entry of page.hidden) expect(entry.reason).toBe('unnamed');
+    }
+  );
 
   it('整頁對訪客關閉時全部條目標示該原因', async () => {
     await seed({
