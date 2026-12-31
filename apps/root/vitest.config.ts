@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url';
+
 import { defineConfig } from 'vitest/config';
 
 /**
@@ -7,6 +9,13 @@ import { defineConfig } from 'vitest/config';
  * 環境：jsdom（模擬瀏覽器 DOM + localStorage）
  */
 export default defineConfig({
+  resolve: {
+    alias: {
+      'astro:middleware': fileURLToPath(
+        new URL('./test-stubs/astro-middleware.ts', import.meta.url)
+      ),
+    },
+  },
   test: {
     name: 'root',
     environment: 'jsdom',

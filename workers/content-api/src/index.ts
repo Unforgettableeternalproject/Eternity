@@ -90,7 +90,12 @@ import {
   type VersionContext,
 } from './page-versions';
 import { handleUepRoutes } from './uep-auth';
-import { purgeExpiredThrottleBuckets } from './uep-throttle';
+import {
+  adminClientIp,
+  checkAdminLoginThrottle,
+  clearAdminLoginThrottle,
+  purgeExpiredThrottleBuckets,
+} from './uep-throttle';
 import { buildDiscordStats } from './widget-stats';
 import {
   isExcludedRow,
@@ -1475,16 +1480,40 @@ async function getSyncStatus(
 
 // ===== Auth 路由 =====
 
+/** 管理員帳號長度上限；超過的輸入不寫進節流桶也不查資料庫 */
+const ADMIN_USERNAME_MAX_LENGTH = 128;
+
 /** POST /api/auth/login — 驗證帳密，回傳 JWT */
 async function handleLogin(
-  body: LoginRequest,
+  request: Request,
   db: D1Database,
   jwtSecret: string,
   cors: Record<string, string>
 ): Promise<Response> {
+  const body = (await request.json().catch(() => null)) as LoginRequest | null;
+  const username: unknown = body?.username;
+  if (
+    !body ||
+    typeof username !== 'string' ||
+    username.length > ADMIN_USERNAME_MAX_LENGTH
+  ) {
+    return jsonResponse({ ok: false, error: '請求格式錯誤' }, 400, cors);
+  }
+  const ip = await adminClientIp(request, jwtSecret);
+  // 節流在驗密碼之前：被限制期間即使密碼正確也不放行
+  const verdict = await checkAdminLoginThrottle(db, ip, username);
+  if (verdict.limited) {
+    const minutes = Math.ceil(verdict.retryAfter / 60);
+    return jsonResponse(
+      { ok: false, error: `嘗試次數過多，請於 ${minutes} 分鐘後再試` },
+      429,
+      { ...cors, 'Retry-After': String(verdict.retryAfter) }
+    );
+  }
+
   const row = await db
     .prepare('SELECT * FROM admin_users WHERE username = ? AND is_active = 1')
-    .bind(body.username)
+    .bind(username)
     .first<AdminUserRow>();
 
   if (!row) {
@@ -1499,6 +1528,8 @@ async function handleLogin(
     await new Promise((r) => setTimeout(r, 200));
     return jsonResponse({ ok: false, error: '憑證錯誤' }, 401, cors);
   }
+
+  await clearAdminLoginThrottle(db, ip, username);
 
   const now = Math.floor(Date.now() / 1000);
   const jti = Array.from(crypto.getRandomValues(new Uint8Array(16)))
@@ -2021,8 +2052,7 @@ export default {
           cors
         );
       }
-      const body = (await request.json()) as LoginRequest;
-      return handleLogin(body, env.CONTENT_DB, env.JWT_SECRET, cors);
+      return handleLogin(request, env.CONTENT_DB, env.JWT_SECRET, cors);
     }
 
     if (path === '/api/auth/me' && request.method === 'GET') {
@@ -2197,6 +2227,10 @@ export default {
     }
 
     if (path === '/api/content/sync/status' && request.method === 'GET') {
+      // 回應含未公開頁面的標題與同步紀錄，讀取也要授權
+      if (!(await isAuthorized(request, env))) {
+        return jsonResponse({ ok: false, error: 'Unauthorized' }, 401, cors);
+      }
       return getSyncStatus(env.CONTENT_DB, cors);
     }
 
