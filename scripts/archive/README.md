@@ -12,10 +12,7 @@ scripts 區塊，保留下來是為了留住「這個專案怎麼從 A 遷移到
 | 腳本                   | 用途                                        |
 | ---------------------- | ------------------------------------------- |
 | `migrate-history.mjs`  | 從 `SUMMARY.md` 匯入 history 內容與層級結構 |
-| `migrate-concepts.mjs` | concepts 結構化 JSON 資料                   |
 | `migrate-echoes.mjs`   | echoes 歌曲資料                             |
-| `migrate-storage.mjs`  | storage 收藏資料                            |
-| `migrate-visuals.mjs`  | visuals 畫廊資料                            |
 | `migrate-homepage.mjs` | 文件站首頁資料                              |
 
 ## 主站遷移（Keystatic → D1 + R2，v0.9.8）
@@ -34,7 +31,7 @@ singleton 資料，正式站已填過。
 ## Entity Key 工程（S7）
 
 `generate-entity-keys.mjs` 產生候選 → 人工確認另存 `entity-key-map.json` →
-`apply-entity-keys.mjs` 套用。`merge-dossier-variants.mjs`、
+`apply-entity-keys.mjs` 套用（對照表含條目名稱，不納入版本控制）。`merge-dossier-variants.mjs`、
 `reshape-dossier-groups.mjs` 是 S7-B 的資料形狀修正。
 
 ## 重跑注意事項

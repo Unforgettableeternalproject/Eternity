@@ -92,6 +92,7 @@ docs/agent/
 
 # entityKey 遷移產物（generate-entity-keys.mjs 輸出，人工確認後另存 entity-key-map.json）
 scripts/archive/entity-key-map.proposed.json
+scripts/archive/entity-key-map.json
 
 # Playwright MCP 的暫存產物（頁面快照/截圖，非專案檔案）
 .playwright-mcp/
