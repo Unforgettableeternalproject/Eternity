@@ -9,6 +9,7 @@
  */
 
 import { isTestMode } from '../lib/apiBase';
+import { replaceAliasedSlugs, resolvePageAlias } from '../lib/pageAliases';
 
 import type {
   ProgressAdapter,
@@ -101,6 +102,33 @@ export const PROGRESS_STORAGE_KEY = isTestMode()
   ? 'uep.progress.v1:test'
   : 'uep.progress.v1';
 
+/**
+ * 把以 page id 為鍵的紀錄換成改名後的 id；新舊兩筆並存時由 `pick` 決定
+ * 合併結果。
+ */
+function remapPageKeys<T>(
+  record: Record<string, T>,
+  pick: (a: T, b: T) => T
+): Record<string, T> {
+  const result: Record<string, T> = {};
+  for (const [key, value] of Object.entries(record)) {
+    const id = resolvePageAlias(key);
+    result[id] = id in result ? pick(result[id], value) : value;
+  }
+  return result;
+}
+
+/** 取讀得較遠的一筆掃描線進度；同分取較新（與跨裝置合併規則一致） */
+function furtherMarker(
+  a: ProgressState['pageMarkers'][string],
+  b: ProgressState['pageMarkers'][string]
+): ProgressState['pageMarkers'][string] {
+  const aMax = a?.maxMarkerIdx ?? -1;
+  const bMax = b?.maxMarkerIdx ?? -1;
+  if (aMax !== bMax) return aMax > bMax ? a : b;
+  return (a?.updatedAt ?? '') > (b?.updatedAt ?? '') ? a : b;
+}
+
 /** 驗證並正規化從儲存層讀回的資料，欄位缺漏時以初始值補齊 */
 export function normalizeState(raw: unknown): ProgressState | null {
   if (typeof raw !== 'object' || raw === null) return null;
@@ -113,11 +141,25 @@ export function normalizeState(raw: unknown): ProgressState | null {
     view,
     // 不變量：處於觀測者視角必然有印記（防止外部資料破壞不變量）
     observerEver: obj.observerEver === true || view === 'observer',
+    // 改名頁的舊 id 一律在此換新：本機、訪客快照與伺服器資料都經過這裡，
+    // 合併與孤兒清理看到的只會是新 id
     flags: Array.isArray(obj.flags)
-      ? obj.flags.filter((f) => typeof f === 'string')
+      ? [
+          ...new Set(
+            obj.flags
+              .filter((f) => typeof f === 'string')
+              .map(replaceAliasedSlugs)
+          ),
+        ]
       : base.flags,
     completedPageIds: Array.isArray(obj.completedPageIds)
-      ? obj.completedPageIds.filter((id) => typeof id === 'string')
+      ? [
+          ...new Set(
+            obj.completedPageIds
+              .filter((id) => typeof id === 'string')
+              .map(resolvePageAlias)
+          ),
+        ]
       : base.completedPageIds,
     islandsUnlocked: Array.isArray(obj.islandsUnlocked)
       ? obj.islandsUnlocked.filter((id) => typeof id === 'string')
@@ -130,26 +172,31 @@ export function normalizeState(raw: unknown): ProgressState | null {
     // 留著只會在 IslandHost 取交集時多繞一圈
     pageMarkers:
       typeof obj.pageMarkers === 'object' && obj.pageMarkers !== null
-        ? obj.pageMarkers
+        ? remapPageKeys(obj.pageMarkers, furtherMarker)
         : base.pageMarkers,
     // S10-2 新增欄位：迷霧線位置，舊 blob 沒有時補空表。
     // 逐項防禦（僅接受 0~1 的有限數），壞值直接剔除——迷霧位置錯誤
     // 會讓整篇內容被永久遮蔽或整篇解除保護，寧可退回未讀狀態
     fogRatio:
       typeof obj.fogRatio === 'object' && obj.fogRatio !== null
-        ? Object.fromEntries(
-            Object.entries(obj.fogRatio as Record<string, unknown>).filter(
-              (pair): pair is [string, number] =>
-                typeof pair[1] === 'number' &&
-                Number.isFinite(pair[1]) &&
-                pair[1] >= 0 &&
-                pair[1] <= 1
-            )
+        ? remapPageKeys(
+            Object.fromEntries(
+              Object.entries(obj.fogRatio as Record<string, unknown>).filter(
+                (pair): pair is [string, number] =>
+                  typeof pair[1] === 'number' &&
+                  Number.isFinite(pair[1]) &&
+                  pair[1] >= 0 &&
+                  pair[1] <= 1
+              )
+            ),
+            Math.max
           )
         : base.fogRatio,
     // S6-2 新增欄位：舊 blob 沒有時補 null（deriveLastRead 會 fallback pageMarkers）
     lastVisitedPageId:
-      typeof obj.lastVisitedPageId === 'string' ? obj.lastVisitedPageId : null,
+      typeof obj.lastVisitedPageId === 'string'
+        ? resolvePageAlias(obj.lastVisitedPageId)
+        : null,
     lastVisitedAt:
       typeof obj.lastVisitedAt === 'string' ? obj.lastVisitedAt : null,
     // S6-2 新增欄位：遺落的書籤機率狀態，舊 blob 沒有時回到初始

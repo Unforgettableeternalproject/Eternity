@@ -149,6 +149,7 @@ export default function VisualsSubcatEditor({
             images: [],
             group: '',
           },
+          createOnly: true,
         }),
       });
       const json = await res.json();

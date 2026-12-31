@@ -560,6 +560,33 @@ async function upsertPage(
   const id = `${area}/${slug}`;
   const now = body.updatedAt || new Date().toISOString();
 
+  // 檢查是否已存在（包含已軟刪除的記錄）
+  const existing = await db
+    .prepare(
+      'SELECT id, source_file, status, deleted_at, parent_id FROM pages WHERE id = ?'
+    )
+    .bind(id)
+    .first<
+      Pick<
+        PageRow,
+        'id' | 'source_file' | 'status' | 'deleted_at' | 'parent_id'
+      >
+    >();
+
+  // 僅建立的請求撞到既有 id 時，必須在任何寫入之前擋下
+  if (body.createOnly && existing) {
+    return jsonResponse(
+      {
+        ok: false,
+        error: existing.deleted_at
+          ? `網址「${slug}」被一個已刪除的頁面佔用，無法建立`
+          : `網址「${slug}」已有頁面，無法建立`,
+      },
+      409,
+      cors
+    );
+  }
+
   // ---- key 唯一性把關（S10-1 §3-2）----
   //
   // 這是唯一保證資料一致的關卡：編輯器前端也有即時提示與存檔前警告，
@@ -654,19 +681,6 @@ async function upsertPage(
     db,
     collectFlagsFromBody(body)
   );
-
-  // 檢查是否已存在（包含已軟刪除的記錄）
-  const existing = await db
-    .prepare(
-      'SELECT id, source_file, status, deleted_at, parent_id FROM pages WHERE id = ?'
-    )
-    .bind(id)
-    .first<
-      Pick<
-        PageRow,
-        'id' | 'source_file' | 'status' | 'deleted_at' | 'parent_id'
-      >
-    >();
 
   // 記住舊 parent_id，拖拽換 parent 時需要重排舊 parent 的兄弟
   const oldParentId = existing?.parent_id ?? undefined;

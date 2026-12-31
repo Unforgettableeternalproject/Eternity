@@ -145,6 +145,8 @@ export interface UpsertPageRequest {
   status?: PageStatus;
   /** 同步時保留來源端的時間戳（不傳則用伺服器當前時間） */
   updatedAt?: string;
+  /** 僅建立：id 已存在（含軟刪除）時回 409，不更新也不復原 */
+  createOnly?: boolean;
 }
 
 /** 匯入頁面的請求（從子倉庫來源） */

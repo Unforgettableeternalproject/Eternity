@@ -483,3 +483,35 @@ describe('subscribe', () => {
     expect(listener).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('改名頁的釘選', () => {
+  const P = 'passage/unforgettable_story/chpt.01/arc.01';
+  const searchFor = (slug: string) => {
+    // 與 Reader 寫入網址的序列化相同
+    const url = new URL('http://localhost/history');
+    url.searchParams.set('page', slug);
+    return url.search;
+  };
+
+  it('舊 slug 的 pageSearch 映射成新網址，其他釘選原樣保留', async () => {
+    window.localStorage.setItem(
+      'uep.storage.pinned.v1',
+      JSON.stringify([
+        makePinned({
+          noteId: 'a',
+          pageSearch: searchFor(`${P}/01-07-%E8%A1%8C%E5%8B%95`),
+        }),
+        makePinned({ noteId: 'b', pageSearch: '?page=other/a&x=%20' }),
+      ])
+    );
+    const { uepStoragePins } = await freshStores();
+    expect(
+      uepStoragePins
+        .getForPage('/history', searchFor(`${P}/sect.07`))
+        .map((p) => p.noteId)
+    ).toEqual(['a']);
+    expect(uepStoragePins.getPinnedMeta('b')?.pageSearch).toBe(
+      '?page=other/a&x=%20'
+    );
+  });
+});

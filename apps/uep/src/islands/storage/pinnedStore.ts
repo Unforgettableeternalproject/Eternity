@@ -24,6 +24,7 @@
 
 import { getReaderAuth } from '../../auth/readerAuth';
 import { isTestMode } from '../../lib/apiBase';
+import { resolvePageAlias } from '../../lib/pageAliases';
 import { PROGRESS_CHANGE_EVENT } from '../../progress';
 import type { ProgressChangeDetail } from '../../progress';
 
@@ -165,6 +166,20 @@ function bootstrap(): PinnedNote[] {
 }
 
 /**
+ * 改名頁的舊釘選換成新網址。序列化方式須與 Reader 寫網址一致（位置比對是
+ * 字串全等），非改名頁保持原字串。
+ */
+function resolvePinSearch(search: string): string {
+  const params = new URLSearchParams(search);
+  const page = params.get('page');
+  if (!page) return search;
+  const resolved = resolvePageAlias(page);
+  if (resolved === page) return search;
+  params.set('page', resolved.replace(/^history\//, ''));
+  return `?${params}`;
+}
+
+/**
  * 從 localStorage 讀回的資料格式驗證，剔除壞值。
  * `pageSearch` 為 S9-A Codex #1 新增欄位——舊資料缺此欄位時補 `''`
  * （語意：舊釘選視為釘在無 query 的 pathname 上）。
@@ -191,7 +206,8 @@ function normalizePins(raw: unknown): PinnedNote[] {
     )
     .map((p) => ({
       ...p,
-      pageSearch: typeof p.pageSearch === 'string' ? p.pageSearch : '',
+      pageSearch:
+        typeof p.pageSearch === 'string' ? resolvePinSearch(p.pageSearch) : '',
     }));
 }
 

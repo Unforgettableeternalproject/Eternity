@@ -8,6 +8,7 @@ import React, {
 } from 'react';
 import { ZONES } from '../../data/zones';
 import { getActiveTotalMs } from '../../lib/activityWatch';
+import { resolvePageAlias } from '../../lib/pageAliases';
 import { canonicalizePagePath, isSamePagePath } from '../../lib/pagePath';
 import { ReaderShell } from '../zone/ReaderShell';
 import UepDialogue from '../ui/UepDialogue';
@@ -25,6 +26,7 @@ import { resolveZoneEmptyState } from '../zone/zoneEmptyState';
 import {
   useZoneRouter,
   pushUrl as zonePushUrl,
+  replaceUrl as zoneReplaceUrl,
   clearUrl,
 } from '../zone/useZoneRouter';
 import {
@@ -256,7 +258,7 @@ function resolveInternalLink(
     `${currentPageId}/${clean}`,
     `${currentDir}/${clean}`,
     `history/${clean.replace(/^history\//, '')}`,
-  ];
+  ].map(resolvePageAlias);
 
   // 第一輪：精確 ID 比對
   const exact = pages.find((p) => candidates.includes(p.id));
@@ -1041,9 +1043,18 @@ export default function HistoryReader() {
         param: 'page',
         handler: (value) => {
           // 統一用 slug（不帶 area prefix），同時向後相容帶 prefix 的舊連結
-          const fullId = canonicalizePagePath(
+          const requestedId = canonicalizePagePath(
             value.startsWith('history/') ? value : ['history', value].join('/')
           );
+          const aliasId = resolvePageAlias(requestedId);
+          // 內容樹上確實有新 id 才改用，否則仍照原網址尋頁
+          const renamed =
+            aliasId !== requestedId && flatPages.some((p) => p.id === aliasId);
+          const fullId = renamed ? aliasId : requestedId;
+          // 舊網址就地換成新 slug：用 replace，返回鍵才不會退回舊網址
+          if (renamed) {
+            zoneReplaceUrl({ page: fullId.replace(/^history\//, '') });
+          }
           const target = readablePages.find((p) => p.id === fullId);
           if (target) void loadPage(target, false);
         },
@@ -1370,7 +1381,9 @@ export default function HistoryReader() {
     const navCard = target.closest<HTMLElement>('.content-card[data-nav-ref]');
     if (navCard) {
       const ref = navCard.dataset.navRef || '';
-      const canonicalRef = canonicalizePagePath(ref.replace(/\/$/, ''));
+      const canonicalRef = resolvePageAlias(
+        canonicalizePagePath(ref.replace(/\/$/, ''))
+      );
       const match = flatPages.find(
         (page) =>
           page.id.endsWith(`/${canonicalRef}`) ||
@@ -1398,7 +1411,7 @@ export default function HistoryReader() {
 
     // 處理編輯器插入的內部頁面連結（@page:{pageId} 格式）
     if (href.startsWith('@page:')) {
-      const pageId = href.slice(6);
+      const pageId = resolvePageAlias(href.slice(6));
       const target = flatPages.find((p) => isSamePagePath(p.id, pageId));
       if (target && target.pageType !== 'page') {
         event.preventDefault();

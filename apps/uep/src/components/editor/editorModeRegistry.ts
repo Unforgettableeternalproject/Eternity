@@ -334,5 +334,79 @@ export function getDefaultChildPageType(
 ): string {
   if (area === 'concepts' && parentPageType === 'stack') return 'type';
   if (area === 'storage' && parentPageType === 'clearing') return 'stuff';
+  if (area === 'history' && parentPageType === 'zone') return 'chapter';
+  if (area === 'history' && parentPageType === 'chapter') return 'arc';
   return 'section';
+}
+
+// ── History 編號 slug ────────────────────────────────────────
+
+const HISTORY_SLUG_PREFIX: Record<string, string> = {
+  chapter: 'chpt',
+  arc: 'arc',
+  section: 'sect',
+};
+
+export interface NumberedSlugInput {
+  parentId: string;
+  pageType: string;
+  title: string;
+  /** area 內的全部頁面，必須含軟刪除列（它們的 id 仍被佔用） */
+  pages: { id: string; parentId?: string | null; pageType: string }[];
+}
+
+/** 標題開頭的編號；小節的篇號必須與父篇一致才採用 */
+function titleNumber(
+  pageType: string,
+  parentId: string,
+  title: string
+): number | null {
+  if (pageType === 'section') {
+    const match = /^(\d{1,2})-(\d{1,2})(?!\d)/.exec(title);
+    const parentArc = /\/arc\.(\d+)$/.exec(parentId);
+    if (!match) return null;
+    if (parentArc && Number(parentArc[1]) !== Number(match[1])) return null;
+    return Number(match[2]);
+  }
+  if (pageType === 'arc') {
+    if (/^序(?=\s|『|「|$)/.test(title)) return 0;
+    const match = /^(\d{1,2})(?=\s|『|「|$)/.exec(title);
+    return match ? Number(match[1]) : null;
+  }
+  return null;
+}
+
+/**
+ * History 章／篇／節的 slug 末段（`chpt.NN`／`arc.NN`／`sect.NN`）。
+ * 標題自帶且未被佔用的編號優先，否則取既有最大值 + 1。
+ * 其他 pageType 回傳 null。
+ */
+export function getHistoryNumberedSlug({
+  parentId,
+  pageType,
+  title,
+  pages,
+}: NumberedSlugInput): string | null {
+  const prefix = HISTORY_SLUG_PREFIX[pageType];
+  if (!prefix) return null;
+
+  const segment = new RegExp(`^${prefix}\\.(\\d+)$`);
+  const used = new Set<number>();
+  for (const page of pages) {
+    const cut = page.id.lastIndexOf('/');
+    const match = segment.exec(page.id.slice(cut + 1));
+    if (!match) continue;
+    // 拖曳搬移不改 id：id 落在父頁底下（佔用目標 id），
+    // 或目前掛在父頁下的同類頁，兩者的編號都不可重用
+    const underParentId = page.id.slice(0, cut) === parentId;
+    const sibling = page.parentId === parentId && page.pageType === pageType;
+    if (underParentId || sibling) used.add(Number(match[1]));
+  }
+
+  const preferred = titleNumber(pageType, parentId, title.trim());
+  const next =
+    preferred !== null && !used.has(preferred)
+      ? preferred
+      : Math.max(0, ...used) + 1;
+  return `${prefix}.${String(next).padStart(2, '0')}`;
 }

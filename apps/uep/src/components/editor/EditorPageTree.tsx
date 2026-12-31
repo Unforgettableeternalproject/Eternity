@@ -8,6 +8,7 @@ import {
   TREE_HIDDEN_TYPES,
   NO_INSERT_ZONE_AREAS,
   getDefaultChildPageType,
+  getHistoryNumberedSlug,
 } from './editorModeRegistry';
 import { renderIcon } from './IconLibrary';
 import { adminHref, navigateAdmin } from './editorHost';
@@ -296,20 +297,19 @@ export default function EditorPageTree({
     }
 
     const title = newTitle.trim();
-    const slug =
+    let slug =
       title
         .toLowerCase()
         .replace(/[^a-z0-9\u4e00-\u9fff]+/g, '-')
         .replace(/^-|-$/g, '') || `page-${Date.now()}`;
 
-    const parentPath = creating.parentId || area;
-    const pageSlug = `${parentPath}/${slug}`.replace(`${area}/`, '');
-
+    let parentPageType: string | undefined;
     let newPageType = 'section';
     let newMetadata: Record<string, unknown> = {};
     if (creating.parentId) {
       const parentNode = findNode(tree, creating.parentId);
       if (parentNode) {
+        parentPageType = parentNode.pageType;
         newPageType = getDefaultChildPageType(area, parentNode.pageType);
         // Concepts stack → type：繼承 stack_style
         if (area === 'concepts' && parentNode.pageType === 'stack') {
@@ -339,6 +339,30 @@ export default function EditorPageTree({
     setCreateError(null);
 
     try {
+      // History 章／篇／節只用編號當 slug，改標題不影響網址。
+      // 根層與 page 節點底下是分區而非章節，維持標題 slug
+      if (
+        area === 'history' &&
+        creating.parentId &&
+        parentPageType !== 'page'
+      ) {
+        const listRes = await fetch(
+          `${apiBase}/api/content/${area}?include_deleted=true`
+        );
+        const list = await listRes.json();
+        if (!list.ok) throw new Error(list.error || '無法取得頁面清單');
+        slug =
+          getHistoryNumberedSlug({
+            parentId: creating.parentId,
+            pageType: newPageType,
+            title,
+            pages: list.data,
+          }) ?? slug;
+      }
+
+      const parentPath = creating.parentId || area;
+      const pageSlug = `${parentPath}/${slug}`.replace(`${area}/`, '');
+
       const res = await fetch(`${apiBase}/api/content/${area}/${pageSlug}`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -350,6 +374,7 @@ export default function EditorPageTree({
           pageType: newPageType,
           sortOrder,
           metadata: newMetadata,
+          createOnly: true,
         }),
       });
       const json = await res.json();
@@ -358,6 +383,8 @@ export default function EditorPageTree({
       } else {
         setCreateError(json.error || '建立失敗');
         setCreateLoading(false);
+        // 輸入列失焦即關閉，撞名訊息另以 toast 保留
+        if (res.status === 409) getToast().error(json.error || '建立失敗');
       }
     } catch (e: any) {
       setCreateError(e.message || '網路錯誤');
