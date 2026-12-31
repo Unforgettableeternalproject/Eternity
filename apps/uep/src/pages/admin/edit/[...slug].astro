@@ -6,6 +6,7 @@ import {
   ADMIN_JWT_COOKIE,
   loadAdminEditPage,
 } from '../../../lib/adminPageRead';
+import { blocksToHtml } from '../../../components/editor/pageContent';
 
 export const prerender = false;
 
@@ -36,38 +37,6 @@ if (!isEntryMode) {
     pageSlug,
     Astro.cookies.get(ADMIN_JWT_COOKIE)?.value
   ));
-}
-
-// Convert content blocks to HTML for TipTap
-function blocksToHtml(blocks: any[]): string {
-  if (!blocks || blocks.length === 0) return '<p></p>';
-
-  // New format: rich_text type returns HTML directly
-  if (blocks.length === 1 && blocks[0].type === 'rich_text') {
-    return blocks[0].content;
-  }
-
-  // Legacy format: convert block by block
-  return blocks
-    .map((block: any) => {
-      switch (block.type) {
-        case 'heading': {
-          const level = block.attrs?.level || 2;
-          return `<h${level}>${block.content}</h${level}>`;
-        }
-        case 'blockquote':
-          return `<blockquote><p>${block.content}</p></blockquote>`;
-        case 'divider':
-          return '<hr>';
-        case 'code':
-          return `<pre><code>${block.content}</code></pre>`;
-        case 'image':
-          return `<img src="${block.content}" alt="${block.attrs?.alt || ''}" />`;
-        default:
-          return `<p>${block.content}</p>`;
-      }
-    })
-    .join('');
 }
 
 const initialHtml = page ? blocksToHtml(page.content) : '<p></p>';
