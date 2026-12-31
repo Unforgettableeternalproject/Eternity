@@ -26,6 +26,12 @@ describe('resolvePageAlias', () => {
     ).toBe(`history/${P}/arc.01/sect.06`);
   });
 
+  it('arc.03 的第一節對應到 sect.01', () => {
+    expect(
+      resolvePageAlias(`history/${P}/arc.03/03-01-%E9%99%B7%E9%98%B1`)
+    ).toBe(`history/${P}/arc.03/sect.01`);
+  });
+
   it('非改名頁原樣回傳，且解析結果冪等', () => {
     for (const id of ['history/passage/中文 頁', 'echoes/a', NEW_07]) {
       expect(resolvePageAlias(id)).toBe(id);
