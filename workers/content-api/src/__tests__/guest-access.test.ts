@@ -600,6 +600,14 @@ const ROUTES: Record<string, Route> = {
     kind: 'auth',
     get: ['/api/admin/visibility?area=history'],
   },
+  '/api/admin/guest-restriction': {
+    kind: 'auth',
+    get: ['/api/admin/guest-restriction'],
+  },
+  '/api/admin/concepts-visibility': {
+    kind: 'auth',
+    get: ['/api/admin/concepts-visibility'],
+  },
   // 主站資料與文件站頁面分表
   '/api/root/projects': { kind: 'public', get: ['/api/root/projects'] },
   '/^\\/api\\/root\\/projects\\/([a-z0-9][a-z0-9_-]*)$/': {
@@ -1727,4 +1735,163 @@ describe('開關讀取', () => {
       .bind(value)
       .run();
   }
+});
+
+describe('/api/admin/guest-restriction', () => {
+  const PATH = '/api/admin/guest-restriction';
+  const admin = () => token('super_admin', 'boss');
+  const put = async (body: unknown, auth?: string) =>
+    call(PATH, { method: 'PUT', token: auth ?? (await admin()), body });
+  const stored = async () =>
+    (
+      await db()
+        .prepare(
+          "SELECT value FROM uep_settings WHERE key = 'guest_restriction'"
+        )
+        .first<{ value: string }>()
+    )?.value;
+
+  beforeEach(reset);
+
+  it('只收 admin JWT', async () => {
+    const body = { enabled: true };
+    expect((await call(PATH, { method: 'PUT', body })).status).toBe(401);
+    expect((await put(body, API)).status).toBe(401);
+    expect((await put(body, LOBBY)).status).toBe(403);
+    const reader = await token('reader', 'x');
+    expect((await put(body, reader)).status).toBe(401);
+    for (const auth of [API, reader, undefined]) {
+      expect((await call(PATH, { token: auth })).status).toBe(401);
+    }
+    expect(await stored()).toBeUndefined();
+  });
+
+  it('只接受布林值', async () => {
+    for (const body of [{}, { enabled: 'true' }, { enabled: 1 }, null]) {
+      expect((await put(body)).status, JSON.stringify(body)).toBe(400);
+    }
+    expect(await stored()).toBeUndefined();
+  });
+
+  it('寫入後回傳目前值並立即在本 isolate 生效', async () => {
+    const auth = await admin();
+    expect((await call(PATH, { token: auth })).json.data).toEqual({
+      enabled: false,
+    });
+    expect(await isGuestRestrictionEnabled(db())).toBe(false);
+    const on = await put({ enabled: true });
+    expect(on.json.data).toEqual({ enabled: true });
+    expect(await stored()).toBe('true');
+    expect(await isGuestRestrictionEnabled(db())).toBe(true);
+    expect((await put({ enabled: false })).json.data).toEqual({
+      enabled: false,
+    });
+    expect(await isGuestRestrictionEnabled(db())).toBe(false);
+  });
+});
+
+describe('/api/admin/concepts-visibility', () => {
+  const PATH = '/api/admin/concepts-visibility';
+  const flagGate = (flag: string) => ({ requiresFlags: [flag] });
+
+  beforeEach(reset);
+
+  it('只收 admin JWT', async () => {
+    for (const auth of [undefined, API, await token('reader', 'x')]) {
+      expect((await call(PATH, { token: auth })).status).toBe(401);
+    }
+    expect((await call(PATH, { token: LOBBY })).status).toBe(403);
+  });
+
+  it('列出看不到的條目與原因，和訪客視圖一致', async () => {
+    await seed({ id: 'history/open', isPublic: true });
+    await seed({ id: 'history/closed' });
+    await seed({
+      id: 'concepts/people',
+      type: 'type',
+      title: '人物',
+      metadata: { stack_style: 'dossier' },
+      content: [
+        {
+          id: 'c',
+          type: 'dossier',
+          content: JSON.stringify({
+            variants: [
+              {
+                id: 'default',
+                label: 'DEFAULT',
+                subcategories: [
+                  {
+                    label: '分類',
+                    groups: [
+                      {
+                        label: '',
+                        entries: [
+                          {
+                            name: '甲條',
+                            gate: flagGate('completed:history/open'),
+                          },
+                          { name: '乙條', sourcePageIds: ['history/open'] },
+                          { name: '丙條', sourcePageIds: ['history/closed'] },
+                          { name: '丁條' },
+                          {
+                            name: '戊條',
+                            gate: flagGate('completed:history/closed'),
+                          },
+                          { name: '己條', gate: { alwaysLocked: true } },
+                        ],
+                      },
+                      {
+                        label: '群組',
+                        gate: flagGate('completed:history/open'),
+                        entries: [{ name: '庚條' }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+      ],
+    });
+
+    const res = await call(PATH, { token: await token('super_admin', 'boss') });
+    const [page] = res.json.data.pages;
+    expect(page.total).toBe(7);
+    expect(page.hidden.map((e: any) => [e.label, e.reason, e.focus])).toEqual([
+      ['丙條', 'source_private', [0, 0, 0, 2]],
+      ['丁條', 'no_gate_no_source', [0, 0, 0, 3]],
+      ['戊條', 'gate_unmet', [0, 0, 0, 4]],
+      ['己條', 'restricted', [0, 0, 0, 5]],
+      ['庚條', 'group_gate_only', [0, 0, 1, 0]],
+    ]);
+
+    await setRestriction(true);
+    const guest = await call('/api/content/concepts/people');
+    expect(guest.text).toContain('甲條');
+    expect(guest.text).toContain('乙條');
+    for (const entry of page.hidden) {
+      expect(guest.text).not.toContain(entry.label);
+    }
+  });
+
+  it('整頁對訪客關閉時全部條目標示該原因', async () => {
+    await seed({
+      id: 'concepts/locked',
+      type: 'type',
+      metadata: { stack_style: 'chrono', locked: true },
+      content: [
+        {
+          id: 'c',
+          type: 'chronograph',
+          content: JSON.stringify({ periods: [{ year: 'AD 1 年' }] }),
+        },
+      ],
+    });
+    const res = await call(PATH, { token: await token('super_admin', 'boss') });
+    expect(res.json.data.pages[0].hidden).toEqual([
+      { label: 'AD 1 年', path: [], reason: 'page_closed', focus: [0] },
+    ]);
+  });
 });

@@ -8,6 +8,7 @@
 import {
   CONCEPTS_BLOCK_STACKS,
   flattenConcepts,
+  type ConceptsGuestContext,
   type ConceptsStackStyle,
   type FlattenedConcepts,
 } from './guest-concepts';
@@ -38,7 +39,7 @@ export interface GuestContext {
   concepts(): Promise<ReadonlyMap<string, ConceptsGuestPage>>;
 }
 
-interface ConceptsRow extends VisibilityRow {
+export interface ConceptsPageRow extends VisibilityRow {
   id: string;
   title: string;
   metadata: string;
@@ -46,8 +47,8 @@ interface ConceptsRow extends VisibilityRow {
 }
 
 /** 條目頁本身的條件（不含條目） */
-function isPageOpen(
-  row: ConceptsRow,
+export function isPageOpen(
+  row: ConceptsPageRow,
   meta: Record<string, unknown>,
   flags: GuestFlags
 ): boolean {
@@ -58,16 +59,17 @@ function isPageOpen(
 }
 
 /** 結構化區塊本身被隱藏時整頁視為沒有條目 */
-function visibleBlock(content: string): Record<string, unknown> | null {
+export function visibleBlock(content: string): Record<string, unknown> | null {
   const block = pickStructuredBlock(content);
   const attrs = block?.attrs as { hidden?: unknown } | undefined;
   return block && !attrs?.hidden ? block : null;
 }
 
-async function loadConceptsPages(
+/** 全部條目頁，以及判斷手動來源用的脈絡 */
+export async function loadConceptsRows(
   db: D1Database,
   flags: GuestFlags
-): Promise<Map<string, ConceptsGuestPage>> {
+): Promise<{ rows: ConceptsPageRow[]; context: ConceptsGuestContext }> {
   const [pages, sources] = await db.batch([
     db.prepare(
       `SELECT id, area, slug, title, page_type, status, deleted_at, is_public, metadata, content
@@ -89,13 +91,23 @@ async function loadConceptsPages(
       .filter((row) => isReadableRow(row, { concepts: new Set(), flags }))
       .map((row) => row.id)
   );
-  const context = {
-    flags,
-    isReadableSource: (pageId: string) => readableSources.has(pageId),
+  return {
+    rows: pages.results as unknown as ConceptsPageRow[],
+    context: {
+      flags,
+      isReadableSource: (pageId: string) => readableSources.has(pageId),
+    },
   };
+}
+
+async function loadConceptsPages(
+  db: D1Database,
+  flags: GuestFlags
+): Promise<Map<string, ConceptsGuestPage>> {
+  const { rows, context } = await loadConceptsRows(db, flags);
 
   const out = new Map<string, ConceptsGuestPage>();
-  for (const row of pages.results as unknown as ConceptsRow[]) {
+  for (const row of rows) {
     const meta = parseMetadata(row.metadata);
     if (!meta || !isPageOpen(row, meta, flags)) continue;
     const stack = meta.stack_style as ConceptsStackStyle;

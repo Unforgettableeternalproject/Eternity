@@ -1,5 +1,6 @@
 /**
- * /api/admin/visibility — 頁面公開旗標（pages.is_public）的讀寫端點。
+ * 訪客限制的後台端點：頁面公開旗標（pages.is_public）、公開資產重建、
+ * 限制的啟用開關，以及 Concepts 條目的訪客可見性清單。
  *
  * 只收 admin JWT：API_TOKEN、LOBBY_TOKEN 與讀者 token 一律拒絕。
  * 寫入只動 is_public，不改 updated_at／status（公開狀態各環境獨立，
@@ -7,7 +8,8 @@
  */
 
 import { requireJwt } from './auth';
-import { isAlwaysPublic } from './viewer-access';
+import { reportConceptsVisibility } from './concepts-report';
+import { isAlwaysPublic, resetGuestRestrictionCache } from './viewer-access';
 import { createGuestContext } from './guest-context';
 import {
   GUEST_ROW_COLS,
@@ -268,6 +270,49 @@ async function runBackfill(
   }
 }
 
+/** 後台要看到實際存的值，因此直接讀資料庫，不經 isolate 快取 */
+async function readRestrictionSetting(env: Env): Promise<boolean> {
+  const row = await env.CONTENT_DB.prepare(
+    "SELECT value FROM uep_settings WHERE key = 'guest_restriction'"
+  ).first<{ value: string }>();
+  return row?.value === 'true';
+}
+
+async function handleRestriction(
+  request: Request,
+  env: Env,
+  cors: Record<string, string>
+): Promise<Response> {
+  if (request.method === 'PUT') {
+    let body: unknown;
+    try {
+      body = await request.json();
+    } catch {
+      return respond({ ok: false, error: 'Invalid JSON body' }, 400, cors);
+    }
+    const enabled = (body as { enabled?: unknown } | null)?.enabled;
+    if (typeof enabled !== 'boolean') {
+      return respond({ ok: false, error: 'enabled 必須是布林值' }, 400, cors);
+    }
+    await env.CONTENT_DB.prepare(
+      `INSERT INTO uep_settings (key, value, updated_at)
+       VALUES ('guest_restriction', ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+      .bind(JSON.stringify(enabled))
+      .run();
+    // 只清得到目前這個 isolate，其他 isolate 等快取過期
+    resetGuestRestrictionCache();
+  } else if (request.method !== 'GET') {
+    return respond({ ok: false, error: 'Method not allowed' }, 405, cors);
+  }
+  return respond(
+    { ok: true, data: { enabled: await readRestrictionSetting(env) } },
+    200,
+    cors
+  );
+}
+
 export async function handleVisibilityRoutes(
   path: string,
   request: Request,
@@ -276,9 +321,32 @@ export async function handleVisibilityRoutes(
   cors: Record<string, string>
 ): Promise<Response | null> {
   const backfill = path === '/api/admin/public-refs/backfill';
-  if (!backfill && path !== '/api/admin/visibility') return null;
+  const restriction = path === '/api/admin/guest-restriction';
+  const concepts = path === '/api/admin/concepts-visibility';
+  if (
+    !backfill &&
+    !restriction &&
+    !concepts &&
+    path !== '/api/admin/visibility'
+  ) {
+    return null;
+  }
   if (!(await requireJwt(request, env))) {
     return respond({ ok: false, error: 'Unauthorized' }, 401, cors);
+  }
+  if (restriction) return handleRestriction(request, env, cors);
+  if (concepts) {
+    if (request.method !== 'GET') {
+      return respond({ ok: false, error: 'Method not allowed' }, 405, cors);
+    }
+    return respond(
+      {
+        ok: true,
+        data: { pages: await reportConceptsVisibility(env.CONTENT_DB) },
+      },
+      200,
+      cors
+    );
   }
   if (backfill) {
     if (request.method !== 'POST') {

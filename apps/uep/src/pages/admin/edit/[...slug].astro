@@ -7,6 +7,7 @@ import {
   loadAdminEditPage,
 } from '../../../lib/adminPageRead';
 import { blocksToHtml } from '../../../components/editor/pageContent';
+import PublicRefsStatus from '../../../components/editor/PublicRefsStatus';
 
 export const prerender = false;
 
@@ -72,6 +73,7 @@ const initialHtml = page ? blocksToHtml(page.content) : '<p></p>';
       />
     )
   }
+  <PublicRefsStatus client:load />
 </DesignLayout>
 
 <style is:global>

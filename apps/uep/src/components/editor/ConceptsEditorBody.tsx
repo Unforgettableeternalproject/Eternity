@@ -23,6 +23,7 @@ import { EntityBindingsFields } from './EntityBindingPicker';
 import { confirmDeleteWithKeyUsage } from './entityKeyUsage';
 import EntityKeyField from './EntityKeyField';
 import GateConditionEditor from './GateConditionEditor';
+import SourcePagesField from './SourcePagesField';
 import MiniEditor from './MiniEditor';
 import RevisionModal from './RevisionModal';
 import { UploadSpinner } from './UploadSpinner';
@@ -243,6 +244,18 @@ export function AliasesField({ value, onChange }: AliasesFieldProps) {
   );
 }
 
+/**
+ * 網址的 `focus` 參數：條目在原始資料中的索引路徑（後台的可見性清單用它
+ * 直接開到該條目）。
+ */
+function readEntryFocus(): number[] | undefined {
+  if (typeof window === 'undefined') return undefined;
+  const raw = new URLSearchParams(window.location.search).get('focus');
+  if (!raw) return undefined;
+  const path = raw.split('.').map(Number);
+  return path.every((n) => Number.isInteger(n) && n >= 0) ? path : undefined;
+}
+
 // ── 主元件 ────────────────────────────────────────────────────────
 
 export default function ConceptsEditorBody({
@@ -255,6 +268,7 @@ export default function ConceptsEditorBody({
   pageId,
 }: ConceptsEditorBodyProps) {
   const [data, setData] = useState<ConceptsEditorData>(initialData);
+  const [initialFocus] = useState(readEntryFocus);
   const lastSavedSnapshot = useRef(JSON.stringify(initialData.data));
 
   // 跨頁 entityKey：唯一性規則是「每個 stack 內一次」且跨頁生效，
@@ -350,6 +364,7 @@ export default function ConceptsEditorBody({
       {/* 依 stackStyle 分派（上方 TipTap 由 RichEditor 處理） */}
       {stackStyle === 'dossier' && (
         <DossierEditor
+          initialFocus={initialFocus}
           data={data.data as DossierContent}
           onChange={(d) => update(d)}
           accent={accent}
@@ -359,6 +374,7 @@ export default function ConceptsEditorBody({
       )}
       {stackStyle === 'browser' && (
         <BrowserEditor
+          initialFocus={initialFocus}
           data={data.data as BrowserContent}
           onChange={(d) => update(d)}
           accent={accent}
@@ -368,6 +384,7 @@ export default function ConceptsEditorBody({
       )}
       {stackStyle === 'chrono' && (
         <ChronoEditor
+          initialFocus={initialFocus}
           data={data.data as ChronoContent}
           onChange={(d) => update(d)}
           accent={accent}
@@ -375,6 +392,7 @@ export default function ConceptsEditorBody({
       )}
       {stackStyle === 'diff' && (
         <DiffEditor
+          initialFocus={initialFocus}
           data={data.data as DiffContent}
           onChange={(d) => update(d)}
           accent={accent}
@@ -394,8 +412,10 @@ function DossierEditor({
   accent,
   externalKeys = NO_EXTERNAL_KEYS,
   pageId,
+  initialFocus,
 }: {
   data: DossierContent;
+  initialFocus?: number[];
   onChange: (d: DossierContent) => void;
   accent: string;
   externalKeys?: ExternalKeyLookup;
@@ -405,7 +425,12 @@ function DossierEditor({
     data.variants && data.variants.length > 0
       ? data.variants
       : [{ id: 'default', label: 'DEFAULT', subcategories: [] }];
-  const [activeVariantIdx, setActiveVariantIdx] = useState(0);
+  const [activeVariantIdx, setActiveVariantIdx] = useState(
+    initialFocus?.[0] ?? 0
+  );
+  // 只在第一次掛載時套用，之後切換 variant 不再跳回
+  const [pendingFocus, setPendingFocus] = useState(initialFocus);
+  useEffect(() => setPendingFocus(undefined), []);
   const safeIdx = Math.min(activeVariantIdx, variants.length - 1);
   const currentVariant = variants[safeIdx];
 
@@ -537,6 +562,7 @@ function DossierEditor({
 
       <DossierVariantBody
         key={currentVariant.id}
+        initialFocus={pendingFocus?.slice(1)}
         subcategories={currentVariant.subcategories}
         onSubcatsChange={updateCurrentSubcats}
         accent={accent}
@@ -601,19 +627,30 @@ function DossierVariantBody({
   accent,
   externalKeys = EMPTY_KEYS,
   pageId,
+  initialFocus,
 }: {
   subcategories: DossierSubcat[];
+  /** [分類, 群組, 條目] */
+  initialFocus?: number[];
   onSubcatsChange: (subcats: DossierSubcat[]) => void;
   accent: string;
   /** 同 stack 同 variant 的其他頁面已使用的 key */
   externalKeys?: Set<string>;
   pageId?: string;
 }) {
-  const [activeTab, setActiveTab] = useState(0);
-  const [activeGroup, setActiveGroup] = useState(0);
-  const [activeEntry, setActiveEntry] = useState<number | null>(null);
+  const [focus] = useState(() => {
+    const [t, g, e] = initialFocus ?? [];
+    return subcategories[t]?.groups[g]?.entries[e] ? { t, g, e } : null;
+  });
+  const [activeTab, setActiveTab] = useState(focus?.t ?? 0);
+  const [activeGroup, setActiveGroup] = useState(focus?.g ?? 0);
+  const [activeEntry, setActiveEntry] = useState<number | null>(
+    focus?.e ?? null
+  );
   // 右側面板模式：'group'=編輯群組, 'entry'=編輯條目
-  const [panelMode, setPanelMode] = useState<'group' | 'entry'>('group');
+  const [panelMode, setPanelMode] = useState<'group' | 'entry'>(
+    focus ? 'entry' : 'group'
+  );
   // 進行中的群組改名：開始時的名稱，與當時指向它的 revision 位置
   // （見 renameGroup）
   const groupRenameRef = useRef<{
@@ -1165,6 +1202,14 @@ function DossierVariantBody({
                       updateEntry(activeEntry!, { aliases })
                     }
                   />
+                  <SourcePagesField
+                    key={`sources-${activeTab}-${activeGroup}-${activeEntry}-${listVersion}`}
+                    value={entry.sourcePageIds}
+                    onChange={(sourcePageIds) =>
+                      updateEntry(activeEntry!, { sourcePageIds })
+                    }
+                    apiBase={API_BASE}
+                  />
                   <div className="ced-field-row">
                     <label className="ced-label">版本</label>
                     <button
@@ -1297,17 +1342,25 @@ function BrowserEditor({
   accent,
   externalKeys = NO_EXTERNAL_KEYS,
   pageId,
+  initialFocus,
 }: {
   data: BrowserContent;
+  initialFocus?: number[];
   onChange: (d: BrowserContent) => void;
   accent: string;
   externalKeys?: ExternalKeyLookup;
   pageId?: string;
 }) {
   // 左側：當前瀏覽路徑（分類層級）
-  const [navPath, setNavPath] = useState<string[]>([]);
+  const [focusIdx] = useState(() => {
+    const [i] = initialFocus ?? [];
+    return data.profiles[i] ? i : null;
+  });
+  const [navPath, setNavPath] = useState<string[]>(() =>
+    focusIdx === null ? [] : [...(data.profiles[focusIdx].categories ?? [])]
+  );
   // 右側：選中的角色 index（null = 顯示目錄）
-  const [activeIdx, setActiveIdx] = useState<number | null>(null);
+  const [activeIdx, setActiveIdx] = useState<number | null>(focusIdx);
   // 拖曳中的 profile index
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   // 新增分類的輸入
@@ -1758,6 +1811,12 @@ function BrowserEditor({
               />
               {/* browser 不提供綁定欄：dossier 是實體的唯一權威來源，
                   求值端只讀 dossier，這裡開欄位等於假權威 */}
+              <SourcePagesField
+                key={`sources-${activeIdx}`}
+                value={profile.sourcePageIds}
+                onChange={(sourcePageIds) => updateProfile({ sourcePageIds })}
+                apiBase={API_BASE}
+              />
               <div className="ced-field-row">
                 <label className="ced-label">版本</label>
                 <button
@@ -2262,6 +2321,16 @@ function useGapReorder(
   return { start, over, drop, reset, itemClass };
 }
 
+/** 時期上與版面格式無關、轉換時必須原樣帶過的欄位 */
+function keptPeriodKeys(source: object): Partial<ChronoPeriod> {
+  const { gate, revisions, sourcePageIds } = source as Partial<ChronoPeriod>;
+  return {
+    ...(gate !== undefined ? { gate } : {}),
+    ...(revisions !== undefined ? { revisions } : {}),
+    ...(sourcePageIds !== undefined ? { sourcePageIds } : {}),
+  };
+}
+
 /** 舊格式 → 新格式轉換（向後相容） */
 function migrateChronoData(raw: any): ChronoContent {
   // 已是新格式（有 fieldDefs 且 periods 有 era）
@@ -2280,6 +2349,7 @@ function migrateChronoData(raw: any): ChronoContent {
         year: formatChronoYear(era, yearNum),
         title: op.title || op.subtitle,
         fields: op.fields || {},
+        ...keptPeriodKeys(op),
       };
     });
     return { fieldDefs: raw.fieldDefs, periods: sortChronoPeriods(periods) };
@@ -2329,6 +2399,7 @@ function migrateChronoData(raw: any): ChronoContent {
       year: formatChronoYear(era, yearNum),
       title: op.subtitle,
       fields,
+      ...keptPeriodKeys(op),
     };
   });
   return { fieldDefs, periods: sortChronoPeriods(periods) };
@@ -2338,13 +2409,19 @@ function ChronoEditor({
   data: rawData,
   onChange,
   accent,
+  initialFocus,
 }: {
   data: ChronoContent;
+  initialFocus?: number[];
   onChange: (d: ChronoContent) => void;
   accent: string;
 }) {
   const data = React.useMemo(() => migrateChronoData(rawData), [rawData]);
-  const [activePeriod, setActivePeriod] = useState(0);
+  // 載入時時期會依年份重排，因此用物件身分對回畫面上的索引
+  const [activePeriod, setActivePeriod] = useState(() => {
+    const target = rawData.periods?.[initialFocus?.[0] ?? -1];
+    return target ? Math.max(0, data.periods.indexOf(target)) : 0;
+  });
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [revModalOpen, setRevModalOpen] = useState(false);
 
@@ -2806,6 +2883,12 @@ function ChronoEditor({
                 />
               </div>
 
+              <SourcePagesField
+                key={`sources-${activePeriod}`}
+                value={period.sourcePageIds}
+                onChange={(sourcePageIds) => updatePeriod({ sourcePageIds })}
+                apiBase={API_BASE}
+              />
               <div className="ced-field-row">
                 <label className="ced-label">版本</label>
                 <button
@@ -3148,15 +3231,25 @@ function DiffEditor({
   data,
   onChange,
   accent,
+  initialFocus,
 }: {
   data: DiffContent;
+  initialFocus?: number[];
   onChange: (d: DiffContent) => void;
   accent: string;
 }) {
-  const [activeTab, setActiveTab] = useState(0);
-  const [activeSection, setActiveSection] = useState(0);
-  const [activeEntry, setActiveEntry] = useState<number | null>(null);
-  const [panelMode, setPanelMode] = useState<'section' | 'entry'>('section');
+  const [focus] = useState(() => {
+    const [t, c, e] = initialFocus ?? [];
+    return data.subcategories[t]?.sections[c]?.entries[e] ? { t, c, e } : null;
+  });
+  const [activeTab, setActiveTab] = useState(focus?.t ?? 0);
+  const [activeSection, setActiveSection] = useState(focus?.c ?? 0);
+  const [activeEntry, setActiveEntry] = useState<number | null>(
+    focus?.e ?? null
+  );
+  const [panelMode, setPanelMode] = useState<'section' | 'entry'>(
+    focus ? 'entry' : 'section'
+  );
   const [dragEntryInfo, setDragEntryInfo] = useState<{
     sectionIdx: number;
     entryIdx: number;
@@ -3673,6 +3766,14 @@ function DiffEditor({
                     />
                   </div>
 
+                  <SourcePagesField
+                    key={`sources-${activeTab}-${activeSection}-${activeEntry}`}
+                    value={entry.sourcePageIds}
+                    onChange={(sourcePageIds) =>
+                      updateEntry(activeEntry!, { sourcePageIds })
+                    }
+                    apiBase={API_BASE}
+                  />
                   <div className="ced-field-row">
                     <label className="ced-label">版本</label>
                     <button

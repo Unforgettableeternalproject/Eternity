@@ -1,6 +1,7 @@
 ---
 import DesignLayout from '../../../layouts/DesignLayout.astro';
 import HomepageEditor from '../../../components/editor/homepage/HomepageEditor';
+import PublicRefsStatus from '../../../components/editor/PublicRefsStatus';
 
 // 動態 SSR 路由，不預先渲染
 export const prerender = false;
@@ -31,4 +32,5 @@ if (!zoneInfo) {
     zoneColor={zoneInfo.color}
     apiBase={Astro.url.origin}
   />
+  <PublicRefsStatus client:load />
 </DesignLayout>

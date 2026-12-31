@@ -17,6 +17,7 @@ import {
   REDACTED_STUB_ERROR,
 } from '../../../lib/adminPageRead';
 import { adminHref } from '../editorHost';
+import { trackPublicRefs } from '../publicRefs';
 
 // ─── Props ───────────────────────────────────────────────────────────────────
 
@@ -208,17 +209,19 @@ export default function HomepageEditor({
     const contentBlocks: ContentBlock[] = blocks.map(toContentBlock);
 
     try {
-      const res = await fetch(`${apiBase}/api/content/${area}/homepage`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: `${zoneLabel} 首頁`,
-          content: contentBlocks,
-          pageType: 'homepage',
-          parentId: null,
-          depth: 0,
-        }),
-      });
+      const res = await trackPublicRefs(
+        fetch(`${apiBase}/api/content/${area}/homepage`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: `${zoneLabel} 首頁`,
+            content: contentBlocks,
+            pageType: 'homepage',
+            parentId: null,
+            depth: 0,
+          }),
+        })
+      );
 
       if (!res.ok) {
         const errBody = await res.text();

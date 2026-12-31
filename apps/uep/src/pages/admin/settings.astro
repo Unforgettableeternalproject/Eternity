@@ -1,6 +1,7 @@
 ---
 import DesignLayout from '../../layouts/DesignLayout.astro';
 import KeysManager from '../../components/editor/KeysManager';
+import PublicRefsStatus from '../../components/editor/PublicRefsStatus';
 
 export const prerender = false;
 ---
@@ -20,6 +21,7 @@ export const prerender = false;
       <KeysManager client:only="react" />
     </main>
   </div>
+  <PublicRefsStatus client:load />
 </DesignLayout>
 
 <style is:global>

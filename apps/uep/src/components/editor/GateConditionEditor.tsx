@@ -19,13 +19,7 @@ import React, { useEffect, useState } from 'react';
 import type { GateCondition } from '../../progress';
 import { completionFlag } from '../../progress';
 import FlagPicker from './FlagPicker';
-
-interface GatePageNode {
-  id: string;
-  title: string;
-  pageType?: string;
-  children?: GatePageNode[];
-}
+import HistoryPagePicker, { useHistoryTree } from './HistoryPagePicker';
 
 interface GateConditionEditorProps {
   value: GateCondition | null;
@@ -146,27 +140,16 @@ export default function GateConditionEditor({
   showAlwaysLocked = false,
 }: GateConditionEditorProps) {
   const [pickerOpen, setPickerOpen] = useState(false);
-  const [pageTree, setPageTree] = useState<GatePageNode[]>([]);
-  const [treeLoading, setTreeLoading] = useState(false);
+  const {
+    tree: pageTree,
+    loading: treeLoading,
+    load: loadTree,
+  } = useHistoryTree(apiBase);
   const exemptDependents = useGateExemptConflict(apiBase, pageId, isGateExempt);
 
   const flags = value?.requiresFlags || [];
   const pristineOnly = value?.pristineOnly === true;
   const alwaysLocked = value?.alwaysLocked === true;
-
-  async function loadTree() {
-    if (pageTree.length) return;
-    setTreeLoading(true);
-    try {
-      const res = await fetch(`${apiBase}/api/content/history/tree`);
-      const json = await res.json();
-      if (json.ok) setPageTree(json.data || []);
-    } catch {
-      // 靜默失敗，picker 顯示空清單
-    } finally {
-      setTreeLoading(false);
-    }
-  }
 
   function addFlag(flag: string) {
     const trimmed = flag.trim();
@@ -205,32 +188,6 @@ export default function GateConditionEditor({
     onChange(
       normalize({ requiresFlags: flags, pristineOnly, alwaysLocked: next })
     );
-  }
-
-  function renderTree(nodes: GatePageNode[], depth = 0): React.ReactNode {
-    return nodes.map((node) => (
-      <React.Fragment key={node.id}>
-        {node.pageType !== 'page' && node.pageType !== 'homepage' && (
-          <button
-            type="button"
-            className="ned-gate-page-item"
-            style={{ paddingLeft: `${8 + depth * 12}px` }}
-            onClick={() => {
-              addFlag(completionFlag(node.id));
-              setPickerOpen(false);
-            }}
-          >
-            <span className="ned-gate-page-type">
-              {(node.pageType || 'P')[0].toUpperCase()}
-            </span>
-            {node.title}
-          </button>
-        )}
-        {node.children && node.children.length > 0 && (
-          <>{renderTree(node.children, depth + 1)}</>
-        )}
-      </React.Fragment>
-    ));
   }
 
   const supportsProgressToggle = typeof onProgressPageChange === 'function';
@@ -362,15 +319,14 @@ export default function GateConditionEditor({
       </button>
 
       {pickerOpen && (
-        <div className="ned-gate-picker">
-          {treeLoading ? (
-            <div className="ned-gate-picker-empty">載入中…</div>
-          ) : pageTree.length === 0 ? (
-            <div className="ned-gate-picker-empty">無法載入頁面清單</div>
-          ) : (
-            renderTree(pageTree)
-          )}
-        </div>
+        <HistoryPagePicker
+          tree={pageTree}
+          loading={treeLoading}
+          onPick={(node) => {
+            addFlag(completionFlag(node.id));
+            setPickerOpen(false);
+          }}
+        />
       )}
 
       {/* 自訂旗標一律從註冊表選（D-1）。已選的旗標顯示在上方 ned-gate-flags

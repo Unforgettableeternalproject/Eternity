@@ -94,6 +94,9 @@ import './ChangelogEditorBody.css';
 import './ThoughtStream.css';
 import './RichEditor.css';
 import { adminHref, assetOrigin, navigateAdmin } from './editorHost';
+import { trackPublicRefs } from './publicRefs';
+import PageVisibilityControl from './visibility/PageVisibilityControl';
+import { pageFlags } from './visibility/visibilityLogic';
 
 // 版本紀錄面板只在開啟時才載入，不增加編輯器首載體積
 const VersionHistoryPanel = lazy(
@@ -742,18 +745,20 @@ export default function RichEditor({
           : {}),
       };
 
-      const res = await fetch(`${apiBase}/api/content/${area}/${pageSlug}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title,
-          content,
-          parentId: parentId || null,
-          pageType,
-          depth,
-          metadata,
-        }),
-      });
+      const res = await trackPublicRefs(
+        fetch(`${apiBase}/api/content/${area}/${pageSlug}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title,
+            content,
+            parentId: parentId || null,
+            pageType,
+            depth,
+            metadata,
+          }),
+        })
+      );
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || 'Save failed');
       // 更新快照並重置 dirty
@@ -3235,6 +3240,20 @@ export default function RichEditor({
               pageStatus={pageStatus}
               createdAt={createdAt}
               updatedAt={updatedAt}
+              visibilityFields={
+                <PageVisibilityControl
+                  pageId={currentPageId}
+                  area={area}
+                  pageType={pageType}
+                  refreshKey={treeRefreshKey}
+                  flags={pageFlags(pageStatus, {
+                    hidden,
+                    locked,
+                    gate,
+                    ...(isEchoes ? serializeEchoesData(echoesData) : {}),
+                  })}
+                />
+              }
               gateFields={
                 gatePanelMode === 'none' ? undefined : (
                   <GateConditionEditor

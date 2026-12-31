@@ -28,6 +28,7 @@ import {
   type ZoneSectionContent,
   type VerseContent,
 } from '../../data/homepage-types';
+import { trackPublicRefs } from './publicRefs';
 
 import './SiteHomepageEditor.css';
 // ── API 設定 ──────────────────────────────────────────────────────────────────
@@ -56,14 +57,16 @@ async function loadAll(): Promise<
 /** 儲存單一 section */
 async function saveSection(sectionId: string, content: unknown): Promise<void> {
   const token = getToken();
-  const res = await fetch(`${API_BASE}/api/homepage/${sectionId}`, {
-    method: 'PUT',
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    },
-    body: JSON.stringify({ content }),
-  });
+  const res = await trackPublicRefs(
+    fetch(`${API_BASE}/api/homepage/${sectionId}`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ content }),
+    })
+  );
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`HTTP ${res.status}：${text}`);

@@ -5,6 +5,7 @@ import type { uepToast as UepToastType } from '../ui/UepToast';
 
 import './MediaLibrary.css';
 import { adminHref } from './editorHost';
+import { trackPublicRefs } from './publicRefs';
 
 // ── 型別 ──
 
@@ -317,11 +318,13 @@ export default function MediaLibrary({ apiBase }: MediaLibraryProps) {
       return;
     }
     try {
-      const res = await fetch(`/api/assets/rename`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ oldKey: detail.key, newKey }),
-      });
+      const res = await trackPublicRefs(
+        fetch(`/api/assets/rename`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ oldKey: detail.key, newKey }),
+        })
+      );
       const json = (await res.json()) as {
         ok: boolean;
         data?: { key: string };

@@ -1,0 +1,31 @@
+.pvc {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pvc-hint {
+  font-size: 11px;
+  line-height: 1.55;
+  color: var(--ink-mute);
+}
+
+.pvc-state {
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.pvc-state--open {
+  color: var(--ink-title);
+}
+
+.pvc-link {
+  align-self: flex-start;
+  padding: 0;
+  border: none;
+  background: none;
+  font-size: 11px;
+  color: var(--ink-title);
+  text-decoration: underline;
+  cursor: pointer;
+}

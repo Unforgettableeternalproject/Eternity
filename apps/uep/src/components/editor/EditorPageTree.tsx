@@ -13,6 +13,7 @@ import {
 import { renderIcon } from './IconLibrary';
 import { adminHref, navigateAdmin } from './editorHost';
 import BatchExportDialog from './BatchExportDialog';
+import { trackPublicRefs } from './publicRefs';
 
 interface PageTreeNode {
   id: string;
@@ -242,15 +243,17 @@ export default function EditorPageTree({
 
     const pageSlug = dragId.replace(`${area}/`, '');
     try {
-      await fetch(`${apiBase}/api/content/${area}/${pageSlug}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          parentId: newParentId,
-          depth: newDepth,
-          sortOrder: newSortOrder,
-        }),
-      });
+      await trackPublicRefs(
+        fetch(`${apiBase}/api/content/${area}/${pageSlug}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            parentId: newParentId,
+            depth: newDepth,
+            sortOrder: newSortOrder,
+          }),
+        })
+      );
       fetchTree();
     } catch {
       // silent
@@ -368,20 +371,22 @@ export default function EditorPageTree({
       const parentPath = creating.parentId || area;
       const pageSlug = `${parentPath}/${slug}`.replace(`${area}/`, '');
 
-      const res = await fetch(`${apiBase}/api/content/${area}/${pageSlug}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title,
-          content: [{ id: 'content', type: 'rich_text', content: '<p></p>' }],
-          parentId: creating.parentId || null,
-          depth: creating.parentDepth + 1,
-          pageType: newPageType,
-          sortOrder,
-          metadata: newMetadata,
-          createOnly: true,
-        }),
-      });
+      const res = await trackPublicRefs(
+        fetch(`${apiBase}/api/content/${area}/${pageSlug}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title,
+            content: [{ id: 'content', type: 'rich_text', content: '<p></p>' }],
+            parentId: creating.parentId || null,
+            depth: creating.parentDepth + 1,
+            pageType: newPageType,
+            sortOrder,
+            metadata: newMetadata,
+            createOnly: true,
+          }),
+        })
+      );
       const json = await res.json();
       if (json.ok) {
         navigateAdmin(`/admin/edit/${area}/${pageSlug}`);
@@ -413,9 +418,11 @@ export default function EditorPageTree({
 
     const pageSlug = node.id.replace(`${area}/`, '');
     try {
-      const res = await fetch(`${apiBase}/api/content/${area}/${pageSlug}`, {
-        method: 'DELETE',
-      });
+      const res = await trackPublicRefs(
+        fetch(`${apiBase}/api/content/${area}/${pageSlug}`, {
+          method: 'DELETE',
+        })
+      );
       const json = await res.json();
       if (json.ok) {
         if (isSamePagePath(node.id, [area, currentSlug].join('/'))) {

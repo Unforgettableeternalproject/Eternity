@@ -96,22 +96,61 @@ function applyGuestRevisions(entry: Dict, ctx: ConceptsGuestContext): Dict {
   return current;
 }
 
-/** 可見條目回傳套完 revision 的物件，否則 null */
+/** 條目對訪客不可見的原因 */
+export type ConceptsHiddenReason =
+  /** 條目或其群組帶「純潔者限定」或「恆鎖定」 */
+  | 'restricted'
+  /** 指定了來源頁，但沒有任何一頁對訪客公開 */
+  | 'source_private'
+  /** 沒有解鎖條件，也沒有指定來源頁 */
+  | 'no_gate_no_source'
+  /** 只有群組或分類有解鎖條件，條目本身沒有 */
+  | 'group_gate_only'
+  /** 解鎖條件尚未被任何公開頁滿足 */
+  | 'gate_unmet'
+  /** 套用版本後條目被設為隱藏 */
+  | 'hidden';
+
+export type ConceptsEntryVerdict =
+  | { entry: Dict; reason?: undefined }
+  | { reason: ConceptsHiddenReason };
+
+/** 可見條目回傳套完 revision 的物件，否則回傳原因 */
+export function judgeEntry(
+  entry: Dict,
+  containers: Dict[],
+  ctx: ConceptsGuestContext
+): ConceptsEntryVerdict {
+  const own = gateVerdict(entry.gate, ctx.flags);
+  const outer = containers.map((c) => gateVerdict(c.gate, ctx.flags));
+  if (own === 'blocked' || outer.includes('blocked')) {
+    return { reason: 'restricted' };
+  }
+  const sources = manualSources(entry);
+  if (sources) {
+    if (!sources.some(ctx.isReadableSource)) {
+      return { reason: 'source_private' };
+    }
+  } else if (own === 'none') {
+    return {
+      reason: outer.some((v) => v !== 'none')
+        ? 'group_gate_only'
+        : 'no_gate_no_source',
+    };
+  } else if (own !== 'pass' || outer.includes('fail')) {
+    return { reason: 'gate_unmet' };
+  }
+  const resolved = applyGuestRevisions(entry, ctx);
+  return resolved.hidden === true ? { reason: 'hidden' } : { entry: resolved };
+}
+
 function resolveEntry(
   entry: Dict,
   containers: Dict[],
   ctx: ConceptsGuestContext
 ): Dict | null {
-  const own = gateVerdict(entry.gate, ctx.flags);
-  const outer = containers.map((c) => gateVerdict(c.gate, ctx.flags));
-  if (own === 'blocked' || outer.includes('blocked')) return null;
-  const sources = manualSources(entry);
-  const visible = sources
-    ? sources.some(ctx.isReadableSource)
-    : own === 'pass' && !outer.includes('fail');
-  if (!visible) return null;
-  const resolved = applyGuestRevisions(entry, ctx);
-  return resolved.hidden === true ? null : resolved;
+  const verdict = judgeEntry(entry, containers, ctx);
+  return verdict.reason ? null : verdict.entry;
 }
 
 /** 身分欄位與劇透等級（dossier／browser 共用） */

@@ -15,6 +15,7 @@ import type {
   VersionList,
   VersionSummary,
 } from './types';
+import { trackPublicRefs } from '../publicRefs';
 
 const BASE = '/api/page-versions';
 
@@ -58,10 +59,15 @@ async function request(
 ): Promise<{ status: number; body: Envelope }> {
   let res: Response;
   try {
-    res = await fetch(url, {
-      ...init,
-      headers: { 'Content-Type': 'application/json', ...(init?.headers || {}) },
-    });
+    res = await trackPublicRefs(
+      fetch(url, {
+        ...init,
+        headers: {
+          'Content-Type': 'application/json',
+          ...(init?.headers || {}),
+        },
+      })
+    );
   } catch {
     throw new VersionApiError('網路連線失敗，請稍後再試。', 0);
   }

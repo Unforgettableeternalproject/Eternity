@@ -13,6 +13,7 @@ import {
   sameOrder,
 } from './editorHelpers';
 import { adminHref } from './editorHost';
+import { trackPublicRefs } from './publicRefs';
 
 interface SongItem {
   id: string;
@@ -136,29 +137,31 @@ export default function EchoesSubcatEditor({
 
     const songSlug = `${pageSlug}/${slug}`;
     try {
-      const res = await fetch(`${apiBase}/api/content/${area}/${songSlug}`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title,
-          content: [{ id: 'content', type: 'rich_text', content: '' }],
-          parentId: pageId,
-          depth: pageId.split('/').length,
-          pageType: 'song',
-          sortOrder: songs.length,
-          metadata: {
-            subtitle: '',
-            category: 'area',
-            spoilerLevel: 0,
-            gate: '',
-            audioFile: null,
-            audioMeta: null,
-            appreciation: [''],
-            appreciationLocked: '',
-          },
-          createOnly: true,
-        }),
-      });
+      const res = await trackPublicRefs(
+        fetch(`${apiBase}/api/content/${area}/${songSlug}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title,
+            content: [{ id: 'content', type: 'rich_text', content: '' }],
+            parentId: pageId,
+            depth: pageId.split('/').length,
+            pageType: 'song',
+            sortOrder: songs.length,
+            metadata: {
+              subtitle: '',
+              category: 'area',
+              spoilerLevel: 0,
+              gate: '',
+              audioFile: null,
+              audioMeta: null,
+              appreciation: [''],
+              appreciationLocked: '',
+            },
+            createOnly: true,
+          }),
+        })
+      );
       const json = await res.json();
       if (json.ok) {
         setNewTitle('');
@@ -213,9 +216,11 @@ export default function EchoesSubcatEditor({
     if (!(await getDialog().confirm(`確定刪除「${song.title}」?`))) return;
     const songSlug = song.id.replace(`${area}/`, '');
     try {
-      await fetch(`${apiBase}/api/content/${area}/${songSlug}`, {
-        method: 'DELETE',
-      });
+      await trackPublicRefs(
+        fetch(`${apiBase}/api/content/${area}/${songSlug}`, {
+          method: 'DELETE',
+        })
+      );
       await fetchSongs();
     } catch (e: any) {
       getToast().error(`刪除失敗: ${e.message}`);

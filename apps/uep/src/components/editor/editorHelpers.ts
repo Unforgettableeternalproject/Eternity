@@ -11,6 +11,7 @@ import type { uepToast as UepToastType } from '../ui/UepToast';
 import { uepDialog as dialogSingleton } from '../ui/UepDialog';
 import { uepToast as toastSingleton } from '../ui/UepToast';
 import { assetOrigin } from './editorHost';
+import { notePublicRefs } from './publicRefs';
 // ── API Base ──────────────────────────────────────────────────
 
 /** 編輯器 API 請求的前綴：一律同源相對路徑 `/api/...`（非同源的宿主自行在 fetch 層轉送） */
@@ -41,7 +42,13 @@ export async function apiFetch<T>(
       ...opts,
       headers: { 'Content-Type': 'application/json', ...(opts?.headers || {}) },
     });
-    return (await res.json()) as { ok: boolean; data?: T; error?: string };
+    const body = (await res.json()) as {
+      ok: boolean;
+      data?: T;
+      error?: string;
+    };
+    notePublicRefs(body);
+    return body;
   } catch (e) {
     return { ok: false, error: String(e) };
   }
