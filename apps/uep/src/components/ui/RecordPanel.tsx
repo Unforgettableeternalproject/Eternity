@@ -17,15 +17,9 @@
 import React, { useEffect, useState } from 'react';
 
 import { useReaderAuth } from '../../auth';
+import { safeReturnPath } from '../../lib/safeReturnPath';
 
 import './RecordPanel.css';
-
-/** 站內 return 路徑消毒：只允許站內、非 /login 自己 */
-function sanitize(raw: string): string {
-  if (!raw.startsWith('/') || raw.startsWith('//')) return '/';
-  if (raw.startsWith('/login')) return '/';
-  return raw;
-}
 
 /** 讀取當前 pathname + search（SSR 安全） */
 function readPath(): string {
@@ -55,7 +49,7 @@ export default function RecordPanel() {
   /* 已登入：不佔位——識別證會取代這個位置 */
   if (session) return null;
 
-  const returnUrl = sanitize(path);
+  const returnUrl = safeReturnPath(path);
   const href = `/login?return=${encodeURIComponent(returnUrl)}`;
 
   return (

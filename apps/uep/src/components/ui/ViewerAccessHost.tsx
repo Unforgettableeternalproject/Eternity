@@ -17,6 +17,7 @@ import { clearAccountTraces } from '../../lib/clearAccountTraces';
 import { setDevGuestPreview } from '../../lib/devGuestPreview';
 import { confirmRestriction } from '../../lib/contentFetch';
 import { freshMediaUrl } from '../../lib/mediaRetry';
+import { safeReturnPath } from '../../lib/safeReturnPath';
 import { isGatedAsset, mediaUrl, stripMediaToken } from '../../lib/mediaUrl';
 import {
   getRestrictionState,
@@ -29,13 +30,6 @@ import {
 } from '../../lib/viewerState';
 import type { LoginRequiredDetail } from '../../lib/viewerState';
 import './ViewerAccessHost.css';
-
-/** 站內路徑才可當回跳目標 */
-function safeReturn(target: string | undefined): string {
-  const current = window.location.pathname + window.location.search;
-  const value = target ?? current;
-  return value.startsWith('/') && !value.startsWith('//') ? value : '/';
-}
 
 export default function ViewerAccessHost() {
   const [returnTo, setReturnTo] = useState<string | null>(null);
@@ -83,7 +77,11 @@ export default function ViewerAccessHost() {
       if (auth.isLoggedIn()) return;
       const detail = (event as CustomEvent<LoginRequiredDetail>).detail;
       openerRef.current = document.activeElement as HTMLElement | null;
-      setReturnTo(safeReturn(detail?.returnTo));
+      setReturnTo(
+        safeReturnPath(
+          detail?.returnTo ?? window.location.pathname + window.location.search
+        )
+      );
     };
 
     // token 不放在 DOM 的 href 裡：點下去才用當下的網址開

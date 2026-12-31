@@ -17,6 +17,7 @@ import {
   WITNESSED_PREFIX,
 } from '../../auth';
 import { useRestrictionOn } from '../../lib/useGuestView';
+import { safeReturnPath } from '../../lib/safeReturnPath';
 import { WELCOME_PENDING_KEY } from '../ui/GlobalWelcomeHost';
 
 import './ReaderLoginPage.css';
@@ -31,17 +32,8 @@ interface Props {
   returnUrl?: string;
 }
 
-/** 站內合法性：必須以 / 開頭，且不能是 //（協定相對）或 /login 自己 */
-function sanitizeReturn(raw: string | undefined): string {
-  if (!raw) return '/';
-  if (!raw.startsWith('/')) return '/';
-  if (raw.startsWith('//')) return '/';
-  if (raw.startsWith('/login')) return '/';
-  return raw;
-}
-
 /**
- * 回跳目標是不是主頁。sanitizeReturn 保證是站內絕對路徑，但可能帶
+ * 回跳目標是不是主頁。safeReturnPath 保證是站內絕對路徑，但可能帶
  * query 或 hash（`/?x=1`、`/#journey`），所以不能只比對字串相等。
  */
 export function isHomeReturn(target: string): boolean {
@@ -373,7 +365,7 @@ export default function ReaderLoginPage({ returnUrl }: Props) {
   const session = useReaderAuth();
   const [mode, setMode] = useState<Mode>('choice');
   const restrictionOn = useRestrictionOn();
-  const safeReturn = sanitizeReturn(returnUrl);
+  const safeReturn = safeReturnPath(returnUrl);
 
   /* 已登入者：直接彈回來源頁——避免二次登入 */
   useEffect(() => {
