@@ -19,6 +19,14 @@ export function pushUrl(params: Record<string, string>) {
   window.history.pushState({}, '', url.toString());
 }
 
+/** 改寫目前的網址但不新增瀏覽紀錄 */
+export function replaceUrl(params: Record<string, string>) {
+  const url = new URL(window.location.href);
+  url.search = '';
+  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v);
+  window.history.replaceState({}, '', url.toString());
+}
+
 export function clearUrl() {
   const url = new URL(window.location.href);
   url.search = '';
