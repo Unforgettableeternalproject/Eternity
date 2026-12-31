@@ -5,6 +5,9 @@ on:
     branches: [main, staging]
     paths:
       - 'workers/**'
+      # content-api 打包時引用的前端規則檔
+      - 'apps/uep/src/progress/**'
+      - 'apps/uep/src/components/concepts/**'
 
 jobs:
   detect-changes:
@@ -24,6 +27,8 @@ jobs:
           filters: |
             content-api:
               - 'workers/content-api/**'
+              - 'apps/uep/src/progress/**'
+              - 'apps/uep/src/components/concepts/**'
             visitor-counter:
               - 'workers/visitor-counter/**'
 

@@ -1,0 +1,1634 @@
+// @ts-expect-error — cloudflare:test 的型別未納入 tsconfig
+import { SELF } from 'cloudflare:test';
+import { env } from 'cloudflare:workers';
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from 'vitest';
+
+import adminVisibilitySource from '../admin-visibility.ts?raw';
+import { signJwt } from '../auth';
+import guestViewSource from '../guest-view.ts?raw';
+import indexSource from '../index.ts?raw';
+import pageVersionsSource from '../page-versions.ts?raw';
+import rootRoutesSource from '../root-routes.ts?raw';
+import type { Env } from '../types';
+import uepAuthSource from '../uep-auth.ts?raw';
+import { isGuestRestrictionEnabled } from '../viewer-access';
+
+/**
+ * 訪客存取限制：所有斷言都經由對 Worker 發 HTTP 請求取得。
+ *
+ * 非公開資料一律含 `cnry` 字樣，公開資料一律不含，因此「回應文字不含
+ * cnry」即代表沒有洩漏。
+ *
+ * 路由對帳的已知限制（原始碼掃描看不到，新增這類路由時要手動列入清單）：
+ * - 以 `new RegExp` 或字串拼接組出的路徑
+ * - 不是以 `/api/` 開頭的字串比對（例如先切掉前綴再比對的子路由）
+ * - 名稱不符 `handle*Routes` 的子路由模組
+ * 不以 `$/` 結尾的正規式會讓對帳直接失敗。
+ */
+
+const API = 'api-test-token';
+const LOBBY = 'lobby-test-token';
+const testEnv = env as unknown as Env;
+const db = () => testEnv.CONTENT_DB;
+
+beforeAll(() => {
+  testEnv.API_TOKEN = API;
+  testEnv.LOBBY_TOKEN = LOBBY;
+});
+afterAll(() => {
+  delete testEnv.API_TOKEN;
+  delete testEnv.LOBBY_TOKEN;
+});
+
+async function call(
+  path: string,
+  init: { method?: string; token?: string; body?: unknown } = {}
+) {
+  const headers = new Headers({ Origin: 'http://localhost:4321' });
+  if (init.token) headers.set('Authorization', `Bearer ${init.token}`);
+  if (init.body !== undefined) headers.set('Content-Type', 'application/json');
+  const res = await SELF.fetch(`http://localhost${path}`, {
+    method: init.method ?? 'GET',
+    headers,
+    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+  });
+  const text = await res.text();
+  let json: any = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    json = null;
+  }
+  return { status: res.status, headers: res.headers, text, json };
+}
+
+async function token(
+  role: string,
+  sub: string,
+  expiresIn = 3600
+): Promise<string> {
+  const now = Math.floor(Date.now() / 1000);
+  return signJwt(
+    {
+      sub,
+      role: role as never,
+      display_name: sub,
+      iat: now - 10,
+      exp: now + expiresIn,
+      jti: `jti-${sub}`,
+    },
+    testEnv.JWT_SECRET!
+  );
+}
+
+async function setRestriction(value: boolean | null) {
+  await db()
+    .prepare("DELETE FROM uep_settings WHERE key = 'guest_restriction'")
+    .run();
+  if (value === null) return;
+  await db()
+    .prepare(
+      "INSERT INTO uep_settings (key, value, updated_at) VALUES ('guest_restriction', ?, datetime('now'))"
+    )
+    .bind(JSON.stringify(value))
+    .run();
+}
+
+interface Seed {
+  id: string;
+  title?: string;
+  parent?: string | null;
+  type?: string;
+  sort?: number;
+  depth?: number;
+  isPublic?: boolean;
+  metadata?: Record<string, unknown>;
+  content?: unknown;
+  status?: string;
+  deleted?: boolean;
+}
+
+async function seed(page: Seed) {
+  const [area, ...rest] = page.id.split('/');
+  await db()
+    .prepare(
+      `INSERT INTO pages (id, area, title, slug, sort_order, content, metadata, status, parent_id, depth, page_type, is_public, deleted_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+    )
+    .bind(
+      page.id,
+      area,
+      page.title ?? (page.isPublic ? `公開 ${page.id}` : 'cnry-title'),
+      rest.join('/'),
+      page.sort ?? 0,
+      JSON.stringify(page.content ?? []),
+      JSON.stringify(page.metadata ?? {}),
+      page.status ?? 'synced',
+      page.parent ?? null,
+      page.depth ?? 0,
+      page.type ?? 'section',
+      page.isPublic ? 1 : 0,
+      page.deleted ? '2026-01-01T00:00:00Z' : null
+    )
+    .run();
+}
+
+async function reset() {
+  for (const table of [
+    'history_interlink_index',
+    'interlink_keys',
+    'page_versions',
+    'pages',
+    'uep_users',
+    'site_homepage',
+  ]) {
+    await db().prepare(`DELETE FROM ${table}`).run();
+  }
+  await setRestriction(null);
+}
+
+const rich = (html: string) => [{ id: 'b1', type: 'rich_text', content: html }];
+
+/** 非公開頁上各種會帶內容的欄位 */
+const secretMetadata = {
+  description: 'cnry-description',
+  icon: 'cnry-icon',
+  audioFile: 'audio/cnry-audio.mp3',
+  coverImage: 'images/cnry-cover.png',
+  images: [{ id: 'i1', file: 'images/cnry-image.png', caption: 'cnry-cap' }],
+  entityKey: 'cnry-entity',
+  storyKey: 'cnry-story',
+  gate: { requiresFlags: ['cnry-flag'] },
+  spoilerRevisions: [{ id: 'r1', title: 'cnry-spoiler' }],
+  appreciation: ['cnry-appreciation'],
+  related: [{ ref: 'entity:cnry-rel', text: 'cnry-reltext' }],
+};
+
+const publicHtml = [
+  '<p>公開段落 <span data-uep-entity="character" data-ref="entity:cnry-ref">角色名</span>',
+  ' 與 <span data-uep-cue="song" data-ref="echoes/cnry-song">一首歌</span></p>',
+  '<div data-role="echo-spot"><img alt="cnry-alt" src="/api/assets/a.png"></div>',
+  '<div data-role="echo-spot" data-spot-id="s1" data-song-title="cnry-songtitle" data-song-id="echoes/cnry-song-id" data-entity-key="cnry-echokey" class="tiptap-echo-spot" aria-label="回聲點：cnry>songlabel"></div>',
+  '<div data-role="visual-clue-start" data-gallery-title="cnry-gallerytitle" data-target-key="cnry-target" aria-label="視覺線索起點：cnry-clue"></div>',
+  '<div data-role="progress-marker" data-grants-flags="cnry-grant"></div>',
+  '<!-- cnry-comment -->',
+  '<div class="content-card" data-nav-ref="cnry-nav"><strong>卡片</strong></div>',
+  '<div data-role="uep" data-side="right">小U的話</div>',
+  '<a href="@page:history/cnry-secret" title="cnry-linktitle">內部連結</a>',
+  '<a href="/history/cnry-secret" aria-label="cnry-linklabel">路徑連結</a>',
+  '<p>結尾段落</p>',
+].join('');
+
+/** 一套涵蓋各區、公開與非公開混合的內容 */
+async function seedWorld() {
+  await seed({ id: 'history/homepage', type: 'homepage', isPublic: false });
+  await db()
+    .prepare('UPDATE pages SET title = ?, content = ? WHERE id = ?')
+    .bind(
+      '三向通道',
+      JSON.stringify([
+        {
+          id: 'h1',
+          type: 'rich-text',
+          content: JSON.stringify({ html: publicHtml }),
+          attrs: {},
+        },
+        {
+          id: 'h2',
+          type: 'rich-text',
+          content: JSON.stringify({ html: '<p>cnry-hiddenblock</p>' }),
+          attrs: { hidden: true },
+        },
+      ]),
+      'history/homepage'
+    )
+    .run();
+  await seed({
+    id: 'history/vol',
+    type: 'zone',
+    isPublic: true,
+    metadata: {
+      zoneTabs: [
+        { label: '公開分頁', items: ['history/open', 'history/cnry-secret'] },
+        { label: 'cnry-tablabel', items: ['history/cnry-secret'] },
+      ],
+    },
+  });
+  await seed({
+    id: 'history/open',
+    parent: 'history/vol',
+    isPublic: true,
+    content: rich(publicHtml),
+    metadata: {
+      gate: { requiresFlags: ['completed:history/cnry-secret'] },
+      related: [{ ref: 'entity:cnry-rel', text: 'cnry-reltext' }],
+    },
+  });
+  await seed({
+    id: 'history/cnry-secret',
+    parent: 'history/vol',
+    sort: 1,
+    content: rich('<p>cnry-body</p>'),
+    metadata: secretMetadata,
+  });
+  await seed({
+    id: 'echoes/cnry-song',
+    type: 'song',
+    content: rich('<p>cnry-lyrics</p>'),
+    metadata: secretMetadata,
+  });
+  await seed({
+    id: 'visuals/cnry-gallery',
+    type: 'gallery',
+    metadata: secretMetadata,
+  });
+  await seed({
+    id: 'concepts/cnry-people',
+    type: 'type',
+    isPublic: true,
+    title: 'cnry-people-title',
+    metadata: { stack_style: 'dossier' },
+    content: [
+      {
+        type: 'dossier',
+        content: JSON.stringify({
+          variants: [
+            {
+              id: 'u',
+              subcategories: [
+                {
+                  label: 'cnry-sub',
+                  groups: [
+                    {
+                      label: '',
+                      entries: [
+                        { name: 'cnry-person', entityKey: 'cnry-entity' },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        }),
+      },
+    ],
+  });
+  await seed({
+    id: 'storage/homepage',
+    type: 'homepage',
+    title: '置物空間',
+    isPublic: false,
+  });
+  await seed({
+    id: 'storage/changelog',
+    type: 'clearing',
+    parent: 'storage/homepage',
+    title: '更新公告',
+  });
+  await seed({
+    id: 'storage/changelog/log-1',
+    type: 'stuff',
+    parent: 'storage/changelog',
+    title: '公告一',
+    content: rich('<p>公告內文</p>'),
+  });
+  await seed({
+    id: 'storage/cnry-box',
+    type: 'stuff',
+    parent: 'storage/homepage',
+    content: rich('<p>cnry-box</p>'),
+  });
+  await seed({ id: 'portal/cnry-portal', content: rich('<p>cnry-p</p>') });
+
+  const anchor = db().prepare(
+    'INSERT INTO history_interlink_index (page_id, anchor_kind, anchor_id, key_type, key_value, label) VALUES (?, ?, ?, ?, ?, ?)'
+  );
+  await db().batch([
+    anchor.bind(
+      'history/open',
+      'entity-mark',
+      null,
+      'entity',
+      'hero',
+      '角色名'
+    ),
+    anchor.bind(
+      'history/open',
+      'echo-spot',
+      's1',
+      'entity',
+      'hero',
+      'cnry-songtitle'
+    ),
+    anchor.bind(
+      'history/cnry-secret',
+      'entity-mark',
+      null,
+      'entity',
+      'hero',
+      'cnry-label'
+    ),
+    db().prepare(
+      "INSERT INTO interlink_keys (key_type, key_value, title, description) VALUES ('entity', 'hero', 'cnry-keytitle', 'cnry-keydesc')"
+    ),
+  ]);
+  await seed({
+    id: 'concepts/open-entry',
+    type: 'section',
+    isPublic: true,
+    content: [
+      { type: 'dossier', content: JSON.stringify({ name: 'cnry-dossier' }) },
+      ...rich('<p>公開條目</p>'),
+    ],
+  });
+  await seed({
+    id: 'visuals/open-gallery',
+    type: 'gallery',
+    isPublic: true,
+    metadata: {
+      images: [
+        { id: 'i1', file: 'images/open.png', sortOrder: 0 },
+        {
+          id: 'i2',
+          file: 'images/cnry-locked.png',
+          caption: 'cnry-lockedcap',
+          sortOrder: 1,
+          lockGate: { requiresFlags: ['cnry-imgflag'] },
+        },
+        {
+          id: 'i3',
+          file: 'images/cnry-veiled.png',
+          sortOrder: 2,
+          initialState: 'locked',
+        },
+      ],
+    },
+  });
+  await testEnv.ASSETS_BUCKET.put('images/probe.txt', 'cnry-asset', {
+    httpMetadata: { contentType: 'text/plain' },
+  });
+}
+
+// ===== 路由清單 =====
+
+type RouteClass =
+  /** 本身有訪客視圖：匿名 GET 不得含非公開資料 */
+  | 'guest'
+  /** 匿名一律被拒 */
+  | 'auth'
+  /** 與頁面內容無關的公開端點 */
+  | 'public'
+  /** 沒有 GET 行為 */
+  | 'no-get'
+  /** 尚無訪客視圖，限制開啟時仍會回非公開資料 */
+  | 'uncovered'
+  /** 路由分派用的前綴字串或組網址用的常數，不是端點 */
+  | 'not-a-route';
+
+interface Route {
+  kind: RouteClass;
+  /** 實際發送的路徑 */
+  get?: string[];
+  /** `auth` 路由匿名請求的預期狀態碼（預設 401／403） */
+  denied?: number[];
+}
+
+const anchorsQuery = '?keyType=entity&key=hero';
+
+/** key 是原始碼裡的路徑字串或正規式 */
+const ROUTES: Record<string, Route> = {
+  '/api/auth/login': { kind: 'no-get', get: ['/api/auth/login'] },
+  '/api/auth/me': { kind: 'auth', get: ['/api/auth/me'] },
+  '/api/auth/bootstrap': { kind: 'no-get', get: ['/api/auth/bootstrap'] },
+  '/api/assets': { kind: 'auth', get: ['/api/assets'] },
+  '/api/assets/batch': { kind: 'no-get' },
+  '/api/assets/deleted': { kind: 'auth', get: ['/api/assets/deleted'] },
+  '/api/assets/deleted/purge': { kind: 'no-get' },
+  '/api/assets/deleted/record': { kind: 'no-get' },
+  '/api/assets/rename': { kind: 'no-get' },
+  '/^\\/api\\/assets\\/(.+)$/': {
+    kind: 'uncovered',
+    get: ['/api/assets/images/probe.txt'],
+  },
+  '/api/content/purge': { kind: 'no-get' },
+  '/api/content/sync/import': { kind: 'no-get' },
+  '/api/content/sync/status': {
+    kind: 'auth',
+    get: ['/api/content/sync/status'],
+  },
+  '/api/interlink/reindex': { kind: 'no-get' },
+  '/api/content/recent': {
+    kind: 'guest',
+    get: ['/api/content/recent?limit=20'],
+  },
+  '/^\\/api\\/content\\/([a-z]+)\\/tree$/': {
+    kind: 'guest',
+    get: ['history', 'echoes', 'visuals', 'concepts', 'storage', 'portal'].map(
+      (area) => `/api/content/${area}/tree`
+    ),
+  },
+  '/api/concepts/entity-index': {
+    kind: 'uncovered',
+    get: ['/api/concepts/entity-index'],
+  },
+  '/api/interlink/anchors': {
+    kind: 'guest',
+    get: [`/api/interlink/anchors${anchorsQuery}`],
+  },
+  '/api/interlink/usage': {
+    kind: 'auth',
+    get: [`/api/interlink/usage${anchorsQuery}`],
+  },
+  '/api/interlink/keys/public': {
+    kind: 'guest',
+    get: [
+      `/api/interlink/keys/public${anchorsQuery}`,
+      '/api/interlink/keys/public?keyType=entity&keys=hero',
+    ],
+  },
+  '/api/interlink/anchors-summary': {
+    kind: 'auth',
+    get: ['/api/interlink/anchors-summary'],
+  },
+  '/api/interlink/keys': { kind: 'auth', get: ['/api/interlink/keys'] },
+  '/^\\/api\\/interlink\\/keys\\/(entity|story)\\/(.+)$/': { kind: 'no-get' },
+  '/api/settings/public': { kind: 'public', get: ['/api/settings/public'] },
+  '/api/settings': { kind: 'auth', get: ['/api/settings'] },
+  '/api/flags': { kind: 'auth', get: ['/api/flags'] },
+  '/api/flags/audit': { kind: 'auth', get: ['/api/flags/audit'] },
+  '/^\\/api\\/flags\\/(.+)\\/rename$/': { kind: 'no-get' },
+  '/^\\/api\\/flags\\/(.+)$/': { kind: 'auth', get: ['/api/flags/x'] },
+  '/api/echoes/entity-index': {
+    kind: 'uncovered',
+    get: ['/api/echoes/entity-index'],
+  },
+  '/api/echoes/entity-song': {
+    kind: 'uncovered',
+    get: ['/api/echoes/entity-song?key=cnry-entity'],
+  },
+  '/api/echoes/song': {
+    kind: 'uncovered',
+    get: ['/api/echoes/song?id=echoes/cnry-song'],
+  },
+  '/api/visuals/entity-index': {
+    kind: 'uncovered',
+    get: ['/api/visuals/entity-index'],
+  },
+  '/api/visuals/entity-gallery': {
+    kind: 'uncovered',
+    get: ['/api/visuals/entity-gallery?key=cnry-entity'],
+  },
+  '/api/visuals/gallery': {
+    kind: 'uncovered',
+    get: ['/api/visuals/gallery?id=visuals/cnry-gallery'],
+  },
+  '/^\\/api\\/content\\/([a-z]+)\\/(.+)\\/metadata$/': { kind: 'no-get' },
+  '/^\\/api\\/content\\/([a-z]+)\\/reorder$/': { kind: 'no-get' },
+  '/^\\/api\\/content\\/([a-z]+)(?:\\/(.+))?$/': {
+    kind: 'guest',
+    get: [
+      '/api/content/history',
+      '/api/content/echoes',
+      '/api/content/visuals',
+      '/api/content/concepts',
+      '/api/content/storage',
+      '/api/content/portal',
+      '/api/content/history/homepage',
+      '/api/content/history/vol',
+      '/api/content/history/open',
+      '/api/content/history/cnry-secret',
+      '/api/content/echoes/cnry-song',
+      '/api/content/visuals/cnry-gallery',
+      '/api/content/concepts/cnry-people',
+      '/api/content/storage/changelog',
+      '/api/content/storage/changelog/log-1',
+      '/api/content/storage/cnry-box',
+      '/api/content/concepts/open-entry',
+      '/api/content/visuals/open-gallery',
+    ],
+  },
+  '/api/homepage': { kind: 'public', get: ['/api/homepage'] },
+  '/^\\/api\\/homepage\\/([a-z][a-z0-9-]*)$/': { kind: 'no-get' },
+  '/api/root/': { kind: 'not-a-route' },
+  '/api/widget/discord-stats': {
+    kind: 'public',
+    get: ['/api/widget/discord-stats'],
+  },
+  '/api/health': { kind: 'public', get: ['/api/health'] },
+  // 需要 admin JWT；本測試固定 ETERNITY_TEST_ENV 為 'true'，該環境在認證之前
+  // 就回 404（避免測試環境反向匯出）
+  '/api/test/seed-snapshot': {
+    kind: 'auth',
+    get: ['/api/test/seed-snapshot'],
+    denied: [404],
+  },
+  '/api/test/reset': { kind: 'no-get' },
+  '/api/admin/visibility': {
+    kind: 'auth',
+    get: ['/api/admin/visibility?area=history'],
+  },
+  // 主站資料與文件站頁面分表
+  '/api/root/projects': { kind: 'public', get: ['/api/root/projects'] },
+  '/^\\/api\\/root\\/projects\\/([a-z0-9][a-z0-9_-]*)$/': {
+    kind: 'public',
+    get: ['/api/root/projects/x'],
+  },
+  '/api/root/links': { kind: 'public', get: ['/api/root/links'] },
+  '/^\\/api\\/root\\/links\\/([a-z0-9][a-z0-9_-]*)$/': {
+    kind: 'public',
+    get: ['/api/root/links/x'],
+  },
+  '/api/root/updates': { kind: 'public', get: ['/api/root/updates'] },
+  '/^\\/api\\/root\\/updates\\/([a-z0-9][a-z0-9_-]*)$/': {
+    kind: 'public',
+    get: ['/api/root/updates/x'],
+  },
+  '/^\\/api\\/root\\/singletons\\/([a-z][a-z0-9-]*)$/': {
+    kind: 'public',
+    get: ['/api/root/singletons/about-zh'],
+  },
+  '/api/root/cards': { kind: 'public', get: ['/api/root/cards'] },
+  '/^\\/api\\/root\\/cards\\/([a-z][a-z0-9-]*)$/': {
+    kind: 'public',
+    get: ['/api/root/cards/x'],
+  },
+  '/api/root/assets': { kind: 'auth', get: ['/api/root/assets'] },
+  '/api/root/assets/batch': { kind: 'no-get' },
+  '/api/root/assets/deleted': {
+    kind: 'auth',
+    get: ['/api/root/assets/deleted'],
+  },
+  '/api/root/assets/deleted/purge': { kind: 'no-get' },
+  '/api/root/assets/deleted/record': { kind: 'no-get' },
+  '/^\\/api\\/root\\/assets\\/(.+)$/': {
+    kind: 'public',
+    get: ['/api/root/assets/x.png'],
+  },
+  '/api/uep/': { kind: 'not-a-route' },
+  '/api/uep/alias/roll': { kind: 'public', get: ['/api/uep/alias/roll'] },
+  '/api/uep/auth/register': { kind: 'no-get' },
+  '/api/uep/auth/login': { kind: 'no-get' },
+  '/api/uep/auth/me': { kind: 'auth', get: ['/api/uep/auth/me'] },
+  '/api/uep/progress': { kind: 'auth', get: ['/api/uep/progress'] },
+  '/api/uep/admin/users': { kind: 'auth', get: ['/api/uep/admin/users'] },
+  '/^\\/api\\/uep\\/admin\\/users\\/(\\d+)(\\/restore|\\/progress)?$/': {
+    kind: 'auth',
+    get: ['/api/uep/admin/users/1'],
+  },
+  '/api/page-versions': { kind: 'auth', get: ['/api/page-versions'] },
+  '/^\\/api\\/page-versions\\/(\\d+)$/': {
+    kind: 'auth',
+    get: ['/api/page-versions/1'],
+  },
+  '/^\\/api\\/page-versions\\/(\\d+)\\/restore$/': { kind: 'no-get' },
+};
+
+const ROUTER_SOURCES = [
+  indexSource,
+  rootRoutesSource,
+  uepAuthSource,
+  pageVersionsSource,
+  adminVisibilitySource,
+];
+
+function routesInSource(): Set<string> {
+  const found = new Set<string>();
+  for (const raw of ROUTER_SOURCES) {
+    const source = raw
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/^\s*\/\/.*$/gm, '');
+    for (const m of source.matchAll(/['"`](\/api\/[^'"`$\s?]*)['"`]/g)) {
+      found.add(m[1]);
+    }
+    for (const m of source.matchAll(/\/\^\\\/api\\\/[^\n]*?\$\//g)) {
+      found.add(m[0]);
+    }
+  }
+  return found;
+}
+
+const getUrls = (kind: RouteClass) =>
+  Object.values(ROUTES)
+    .filter((route) => route.kind === kind)
+    .flatMap((route) => route.get ?? []);
+
+describe('匿名可達 GET 的清單', () => {
+  it('router 的每一條路由都已分類，清單沒有過期項目', () => {
+    const found = routesInSource();
+    expect([...found].filter((key) => !(key in ROUTES))).toEqual([]);
+    expect(Object.keys(ROUTES).filter((key) => !found.has(key))).toEqual([]);
+  });
+
+  it('可發 GET 的分類都有實際請求，且路徑對得上自己的規則', () => {
+    for (const [key, route] of Object.entries(ROUTES)) {
+      if (route.kind === 'no-get' || route.kind === 'not-a-route') continue;
+      expect(route.get?.length, key).toBeGreaterThan(0);
+      for (const url of route.get!) {
+        const path = url.split('?')[0];
+        if (key.startsWith('/^')) {
+          expect(path, key).toMatch(new RegExp(key.slice(1, -1)));
+        } else {
+          expect(path, key).toBe(key);
+        }
+      }
+    }
+  });
+
+  it('路由正規式都在掃描範圍內', () => {
+    for (const source of ROUTER_SOURCES) {
+      const opened = source.match(/\/\^\\\/api/g)?.length ?? 0;
+      const scanned = source.match(/\/\^\\\/api\\\/[^\n]*?\$\//g)?.length ?? 0;
+      expect(scanned).toBe(opened);
+    }
+  });
+
+  it('子路由模組沒有新增（新增時須納入掃描來源）', () => {
+    const handlers = [
+      ...new Set(
+        [...indexSource.matchAll(/\b(handle\w+Routes)\b/g)].map((m) => m[1])
+      ),
+    ].sort();
+    expect(handlers).toEqual([
+      'handlePageVersionRoutes',
+      'handleRootRoutes',
+      'handleUepRoutes',
+      'handleVisibilityRoutes',
+    ]);
+  });
+});
+
+describe('金絲雀掃描（限制開啟）', () => {
+  beforeAll(async () => {
+    await reset();
+    await seedWorld();
+    await setRestriction(true);
+  });
+
+  it.each([...getUrls('guest'), ...getUrls('public'), ...getUrls('no-get')])(
+    '匿名 GET %s 不含非公開資料',
+    async (url) => {
+      const res = await call(url);
+      expect(res.text).not.toMatch(/cnry/i);
+      expect(res.status).toBeLessThan(500);
+    }
+  );
+
+  it.each(
+    Object.values(ROUTES)
+      .filter((route) => route.kind === 'auth')
+      .flatMap((route) =>
+        route.get!.map((url) => [url, route.denied ?? [401, 403]] as const)
+      )
+  )('匿名 GET %s 被拒', async (url, denied) => {
+    const res = await call(url);
+    expect(denied).toContain(res.status);
+    expect(res.text).not.toMatch(/cnry/i);
+  });
+
+  // 這些出口還沒有訪客視圖。補上之後這裡會失敗，屆時把該路由改列 guest
+  it.each(getUrls('uncovered'))('已知未涵蓋：%s 仍會外流', async (url) => {
+    const res = await call(url);
+    expect(res.status).toBe(200);
+    expect(res.text).toMatch(/cnry/i);
+  });
+
+  it('公開頁清洗後保留正文與呈現節點', async () => {
+    const res = await call('/api/content/history/open');
+    expect(res.status).toBe(200);
+    const html = res.json.data.content[0].content as string;
+    expect(html).toContain('公開段落 角色名');
+    expect(html).toContain('一首歌');
+    expect(html).toContain('<div data-role="uep" data-side="right">');
+    expect(html).toContain('<strong>卡片</strong>');
+    expect(html).toContain('結尾段落');
+    expect(html).not.toContain('echo-spot');
+    expect(html).not.toContain('data-nav-ref');
+    expect(res.json.data.metadata).toEqual({});
+    expect(res.json.viewer).toBe('guest');
+  });
+
+  it('首頁區塊 JSON 內的 HTML 同樣清洗，隱藏區塊不送', async () => {
+    const res = await call('/api/content/history/homepage');
+    expect(res.json.data.content).toHaveLength(1);
+    const { html } = JSON.parse(res.json.data.content[0].content);
+    expect(html).toContain('公開段落 角色名');
+    expect(html).not.toContain('echo-spot');
+  });
+
+  it('導覽卡指向公開頁時保留 data-nav-ref', async () => {
+    await seed({ id: 'history/cnry-nav', isPublic: true, title: '導覽目標' });
+    const res = await call('/api/content/history/open');
+    expect(res.json.data.content[0].content).toContain(
+      'data-nav-ref="cnry-nav"'
+    );
+    await db().prepare("DELETE FROM pages WHERE id = 'history/cnry-nav'").run();
+  });
+
+  it('zoneTabs 只留公開頁，空分頁移除', async () => {
+    const res = await call('/api/content/history/vol');
+    expect(res.json.data.metadata.zoneTabs).toEqual([
+      { label: '公開分頁', items: ['history/open'] },
+    ]);
+  });
+
+  it('錨點只含公開頁，且不帶別頁的歌名快照', async () => {
+    const res = await call(`/api/interlink/anchors${anchorsQuery}`);
+    expect(
+      res.json.data.anchors.map((a: any) => [a.pageId, a.anchorKind, a.label])
+    ).toEqual([
+      ['history/open', 'entity-mark', '角色名'],
+      ['history/open', 'echo-spot', null],
+    ]);
+  });
+
+  it('更新公告的容器與內容走得到', async () => {
+    const tree = await call('/api/content/storage/tree');
+    const [home] = tree.json.data;
+    expect(home.title).toBe('置物空間');
+    const changelog = home.children.find((n: any) => n.slug === 'changelog');
+    expect(changelog.title).toBe('更新公告');
+    expect(changelog.children.map((n: any) => n.title)).toEqual(['公告一']);
+    const page = await call('/api/content/storage/changelog/log-1');
+    expect(page.status).toBe(200);
+    expect(page.json.data.parentId).toBe('storage/changelog');
+    const recent = await call('/api/content/recent?limit=20');
+    expect(recent.json.data.map((p: any) => p.id).sort()).toEqual([
+      'storage/changelog/log-1',
+      'visuals/open-gallery',
+    ]);
+  });
+
+  it('遮罩存根只帶呈現欄位，代號穩定且父子一致', async () => {
+    const list = await call('/api/content/storage');
+    const again = await call('/api/content/storage');
+    expect(again.text).toBe(list.text);
+    const stub = list.json.data.find((n: any) => n.title === '');
+    expect(Object.keys(stub).sort()).toEqual([
+      'area',
+      'depth',
+      'id',
+      'metadata',
+      'pageType',
+      'parentId',
+      'slug',
+      'sortOrder',
+      'title',
+    ]);
+    expect(stub.id).toMatch(/^masked-[A-Za-z0-9_-]{22}$/);
+    expect(stub.parentId).toBe('storage/homepage');
+    expect(stub.metadata).toEqual({ loginRequired: true });
+  });
+
+  it('訪客回應走短快取且依 Authorization 區分', async () => {
+    for (const url of [
+      '/api/content/history/tree',
+      '/api/content/history/open',
+      '/api/content/recent',
+    ]) {
+      const res = await call(url);
+      expect(res.headers.get('Cache-Control')).toBe(
+        'public, s-maxage=60, max-age=10'
+      );
+      expect(res.headers.get('Vary')).toBe('Authorization');
+    }
+  });
+
+  it('非公開頁的父節點在單頁回應中以代號表示', async () => {
+    await seed({ id: 'history/shut', title: 'cnry-shut', type: 'chapter' });
+    await seed({
+      id: 'history/inside',
+      parent: 'history/shut',
+      isPublic: true,
+    });
+    const page = await call('/api/content/history/inside');
+    const list = await call('/api/content/history');
+    const item = list.json.data.find((n: any) => n.id === 'history/inside');
+    expect(page.json.data.parentId).toMatch(/^masked-/);
+    expect(item.parentId).toBe(page.json.data.parentId);
+    expect(list.json.data.some((n: any) => n.id === item.parentId)).toBe(true);
+    await db().prepare("DELETE FROM pages WHERE id = 'history/inside'").run();
+    await db().prepare("DELETE FROM pages WHERE id = 'history/shut'").run();
+  });
+});
+
+describe('傳輸矩陣', () => {
+  type View = 'full' | 'current' | 'guest';
+  const cases: Array<{
+    name: string;
+    bearer: () => Promise<string | undefined>;
+    view: View;
+    viewer: string;
+    query?: string;
+  }> = [
+    {
+      name: '匿名',
+      bearer: async () => undefined,
+      view: 'guest',
+      viewer: 'guest',
+    },
+    {
+      name: '無效 token',
+      bearer: async () => 'nonsense',
+      view: 'guest',
+      viewer: 'guest',
+    },
+    {
+      name: '過期的讀者 token',
+      bearer: () => token('reader', 'active', -5),
+      view: 'guest',
+      viewer: 'guest',
+    },
+    {
+      name: '過期的 admin token',
+      bearer: () => token('super_admin', 'boss', -5),
+      view: 'guest',
+      viewer: 'guest',
+    },
+    {
+      name: '讀者（啟用）',
+      bearer: () => token('reader', 'active'),
+      view: 'current',
+      viewer: 'reader',
+    },
+    {
+      name: '讀者（停用）',
+      bearer: () => token('reader', 'disabled'),
+      view: 'guest',
+      viewer: 'guest',
+    },
+    {
+      name: '讀者（已刪除）',
+      bearer: () => token('reader', 'removed'),
+      view: 'guest',
+      viewer: 'guest',
+    },
+    {
+      name: '讀者（帳號不存在）',
+      bearer: () => token('reader', 'ghost'),
+      view: 'guest',
+      viewer: 'guest',
+    },
+    {
+      name: '讀者帶 ?as=guest（無效）',
+      bearer: () => token('reader', 'active'),
+      view: 'current',
+      viewer: 'reader',
+      query: '?as=guest',
+    },
+    {
+      name: 'admin',
+      bearer: () => token('super_admin', 'boss'),
+      view: 'full',
+      viewer: 'admin',
+    },
+    {
+      name: 'admin ?as=guest',
+      bearer: () => token('super_admin', 'boss'),
+      view: 'guest',
+      viewer: 'guest',
+      query: '?as=guest',
+    },
+    {
+      name: 'API_TOKEN',
+      bearer: async () => API,
+      view: 'full',
+      viewer: 'service',
+    },
+    {
+      name: 'API_TOKEN 帶 ?as=guest（無效）',
+      bearer: async () => API,
+      view: 'full',
+      viewer: 'service',
+      query: '?as=guest',
+    },
+    {
+      name: 'LOBBY_TOKEN',
+      bearer: async () => LOBBY,
+      view: 'full',
+      viewer: 'service',
+    },
+  ];
+
+  beforeAll(async () => {
+    await reset();
+    await seed({
+      id: 'storage/private',
+      title: '私人',
+      type: 'stuff',
+      content: rich('<p>私人內文</p>'),
+    });
+    await seed({
+      id: 'storage/sealed',
+      title: '封存',
+      type: 'stuff',
+      sort: 1,
+      metadata: { locked: true },
+    });
+    const user = db().prepare(
+      'INSERT INTO uep_users (username, password_hash, alias, is_active, deleted_at) VALUES (?, ?, ?, ?, ?)'
+    );
+    await db().batch([
+      user.bind('active', 'x', 'a', 1, null),
+      user.bind('disabled', 'x', 'b', 0, null),
+      user.bind('removed', 'x', 'c', 1, '2026-01-01'),
+    ]);
+    await setRestriction(true);
+  });
+
+  it.each(cases)('$name', async ({ bearer, view, viewer, query = '' }) => {
+    const auth = await bearer();
+    const page = await call(`/api/content/storage/private${query}`, {
+      token: auth,
+    });
+    const sealed = await call(`/api/content/storage/sealed${query}`, {
+      token: auth,
+    });
+    const tree = await call(`/api/content/storage/tree${query}`, {
+      token: auth,
+    });
+    const list = await call(`/api/content/storage${query}`, { token: auth });
+
+    expect(tree.json.viewer).toBe(viewer);
+    expect(list.json.viewer).toBe(viewer);
+
+    if (view === 'guest') {
+      expect(page.status).toBe(403);
+      expect(page.json.error).toBe('login_required');
+      expect(sealed.status).toBe(403);
+      expect(tree.json.data.map((n: any) => n.title)).toEqual(['', '']);
+      expect(list.json.data.map((n: any) => n.title)).toEqual(['', '']);
+      return;
+    }
+    expect(page.status).toBe(200);
+    expect(page.json.data.title).toBe('私人');
+    expect(page.headers.get('Cache-Control')).toBe('private, no-store');
+    expect(page.headers.get('Vary')).toBe('Authorization');
+    expect(sealed.json.data.title).toBe(view === 'full' ? '封存' : '');
+    expect(tree.json.data.map((n: any) => n.title)).toEqual([
+      '私人',
+      view === 'full' ? '封存' : '',
+    ]);
+  });
+
+  it('訪客帶 include_deleted 仍是 401', async () => {
+    const res = await call('/api/content/storage/tree?include_deleted=true');
+    expect(res.status).toBe(401);
+  });
+
+  it('?as=guest 在限制關閉時同樣可預覽，且不進共用快取', async () => {
+    await setRestriction(null);
+    const res = await call('/api/content/storage/private?as=guest', {
+      token: await token('super_admin', 'boss'),
+    });
+    expect(res.status).toBe(403);
+    const tree = await call('/api/content/storage/tree?as=guest', {
+      token: await token('super_admin', 'boss'),
+    });
+    expect(tree.json.preview).toBe(true);
+    expect(tree.headers.get('Cache-Control')).toBe('private, no-store');
+    await setRestriction(true);
+  });
+});
+
+describe('限制關閉', () => {
+  const urls = [
+    '/api/content/history',
+    '/api/content/history/tree',
+    '/api/content/history/open',
+    '/api/content/history/cnry-secret',
+    '/api/content/history/nope',
+    '/api/content/concepts/cnry-people',
+    '/api/content/recent?limit=20',
+    `/api/interlink/anchors${anchorsQuery}`,
+    `/api/interlink/keys/public${anchorsQuery}`,
+  ];
+
+  beforeAll(async () => {
+    await reset();
+    await seedWorld();
+  });
+
+  it.each(urls)('%s 的回應形狀與快取不變', async (url) => {
+    const absent = await call(url);
+    expect(absent.status).toBe(url.endsWith('/nope') ? 404 : 200);
+    expect(Object.keys(absent.json).sort()).toEqual(
+      url.endsWith('/nope') ? ['error', 'ok'] : ['data', 'ok']
+    );
+    if (!url.endsWith('/nope')) {
+      expect(absent.headers.get('Cache-Control')).toBe(
+        'public, s-maxage=60, max-age=10, stale-while-revalidate=300'
+      );
+    }
+
+    await setRestriction(false);
+    const disabled = await call(url);
+    const reader = await call(url, { token: await token('reader', 'ghost') });
+    await setRestriction(null);
+    expect(disabled.text).toBe(absent.text);
+    expect(reader.text).toBe(absent.text);
+  });
+
+  const listKeys = [
+    'area',
+    'deletedAt',
+    'depth',
+    'id',
+    'pageType',
+    'parentId',
+    'slug',
+    'sortOrder',
+    'sourceFile',
+    'status',
+    'title',
+    'updatedAt',
+  ];
+  const keys = (value: object) => Object.keys(value).sort();
+
+  it('各端點的欄位集合與寫死的預期一致', async () => {
+    const get = async (url: string) => (await call(url)).json.data;
+
+    const list = await get('/api/content/history');
+    expect(keys(list[0])).toEqual(listKeys);
+    const [root] = await get('/api/content/history/tree');
+    expect(keys(root)).toEqual([
+      'children',
+      'depth',
+      'id',
+      'metadata',
+      'pageType',
+      'slug',
+      'sortOrder',
+      'status',
+      'title',
+      'updatedAt',
+    ]);
+    const page = await get('/api/content/history/cnry-secret');
+    expect(keys(page)).toEqual(
+      [
+        ...listKeys,
+        'baseContentHash',
+        'content',
+        'createdAt',
+        'metadata',
+      ].sort()
+    );
+    expect(page.sortOrder).toBe(1);
+    expect(page.parentId).toBe('history/vol');
+    const [recent] = await get('/api/content/recent?limit=20');
+    expect(keys(recent)).toEqual([
+      'area',
+      'id',
+      'metadata',
+      'pageType',
+      'slug',
+      'title',
+      'updatedAt',
+    ]);
+    const anchors = await get(`/api/interlink/anchors${anchorsQuery}`);
+    expect(keys(anchors)).toEqual(['anchors']);
+    expect(anchors.anchors).toHaveLength(3);
+    const { keyMeta } = await get(`/api/interlink/keys/public${anchorsQuery}`);
+    expect(keyMeta.title).toBe('cnry-keytitle');
+  });
+
+  it('匿名拿到的是原始內容與完整 metadata', async () => {
+    const res = await call('/api/content/history/open');
+    expect(res.json.data.content[0].content).toBe(publicHtml);
+    expect(res.json.data.metadata.related).toHaveLength(1);
+  });
+});
+
+describe('History 裁剪', () => {
+  beforeEach(async () => {
+    await reset();
+    await setRestriction(true);
+  });
+
+  /** 樹攤成字串：公開節點用 slug，遮罩用 `?` */
+  const shape = (nodes: any[]): string =>
+    nodes
+      .map((n) => {
+        const name = n.title === '' ? '?' : n.slug;
+        return n.children.length ? `${name}(${shape(n.children)})` : name;
+      })
+      .join(' ');
+
+  const tree = async () =>
+    shape((await call('/api/content/history/tree')).json.data);
+
+  async function chapters(pattern: string) {
+    for (const [index, flag] of [...pattern].entries()) {
+      await seed({
+        id: `history/c${index + 1}`,
+        sort: index,
+        type: 'chapter',
+        isPublic: flag === 'o',
+      });
+    }
+  }
+
+  it.each([
+    ['oxxxoxx', 'c1 ? c5 ?'],
+    ['ooxxx', 'c1 c2 ?'],
+    ['xxoxx', 'c3 ?'],
+    ['oxo', 'c1 ? c3'],
+    ['ooo', 'c1 c2 c3'],
+    ['xxx', '?'],
+  ])('%s', async (pattern, expected) => {
+    await chapters(pattern);
+    expect(await tree()).toBe(expected);
+    const list = await call('/api/content/history');
+    expect(list.json.data).toHaveLength(expected.split(' ').length);
+  });
+
+  it('容器只有後代公開時保留為遮罩並帶子節點', async () => {
+    await seed({ id: 'history/a', type: 'chapter' });
+    await seed({ id: 'history/a1', parent: 'history/a', sort: 0 });
+    await seed({
+      id: 'history/a2',
+      parent: 'history/a',
+      sort: 1,
+      isPublic: true,
+    });
+    await seed({ id: 'history/a3', parent: 'history/a', sort: 2 });
+    await seed({ id: 'history/b', type: 'chapter', sort: 1 });
+    await seed({ id: 'history/b1', parent: 'history/b', isPublic: false });
+    await seed({ id: 'history/c', type: 'chapter', sort: 2 });
+    expect(await tree()).toBe('?(a2 ?) ?');
+  });
+
+  it('page 容器不佔裁剪名額', async () => {
+    await seed({ id: 'history/passage', type: 'page', sort: 0 });
+    await seed({ id: 'history/note', type: 'page', sort: 2 });
+    await seed({
+      id: 'history/z1',
+      type: 'zone',
+      parent: 'history/passage',
+    });
+    expect(await tree()).toBe('?(?)');
+  });
+
+  it('非公開的隱藏頁連同子樹省略', async () => {
+    await seed({
+      id: 'history/h',
+      type: 'chapter',
+      metadata: { hidden: true },
+    });
+    await seed({ id: 'history/h1', parent: 'history/h', isPublic: true });
+    await seed({ id: 'history/i', type: 'chapter', sort: 1, isPublic: true });
+    await seed({
+      id: 'history/j',
+      type: 'chapter',
+      sort: 2,
+      metadata: { hidden: true },
+    });
+    await seed({ id: 'history/k', type: 'chapter', sort: 3 });
+    expect(await tree()).toBe('i ?');
+  });
+
+  it('兩個全非公開的 page 容器合起來只有一個遮罩', async () => {
+    for (const [index, name] of ['a', 'b'].entries()) {
+      await seed({ id: `history/${name}`, type: 'page', sort: index });
+      await seed({ id: `history/${name}1`, parent: `history/${name}` });
+      await seed({
+        id: `history/${name}2`,
+        parent: `history/${name}`,
+        sort: 1,
+      });
+    }
+    expect(await tree()).toBe('?(?)');
+    const list = await call('/api/content/history');
+    expect(
+      list.json.data.filter((n: any) => n.pageType === 'section')
+    ).toHaveLength(1);
+  });
+
+  it('連續的非公開區間跨 page 容器仍只算一段', async () => {
+    await seed({ id: 'history/a', type: 'page' });
+    await seed({ id: 'history/a1', parent: 'history/a', isPublic: true });
+    await seed({ id: 'history/a2', parent: 'history/a', sort: 1 });
+    await seed({ id: 'history/b', type: 'page', sort: 1 });
+    await seed({ id: 'history/b1', parent: 'history/b' });
+    await seed({
+      id: 'history/b2',
+      parent: 'history/b',
+      sort: 1,
+      isPublic: true,
+    });
+    expect(await tree()).toBe('?(a1 ?) ?(b2)');
+  });
+
+  it('sortOrder 為投影後的同層序號', async () => {
+    await seed({ id: 'history/a', sort: 0, isPublic: true });
+    await seed({ id: 'history/b', sort: 4 });
+    await seed({ id: 'history/c', sort: 5 });
+    await seed({ id: 'history/d', sort: 9, isPublic: true });
+    const orders = (nodes: any[]) => nodes.map((n) => n.sortOrder);
+    const nodes = (await call('/api/content/history/tree')).json.data;
+    const list = (await call('/api/content/history')).json.data;
+    const page = (await call('/api/content/history/d')).json.data;
+    expect(orders(nodes)).toEqual([0, 1, 2]);
+    expect(orders(list)).toEqual([0, 1, 2]);
+    expect(page.sortOrder).toBe(2);
+  });
+
+  it('父節點已刪除的子頁不列出', async () => {
+    await seed({ id: 'history/gone', deleted: true });
+    await seed({ id: 'history/o1', parent: 'history/gone', isPublic: true });
+    await seed({ id: 'history/z', sort: 1 });
+    expect(await tree()).toBe('?');
+    const list = await call('/api/content/history');
+    expect(list.json.data).toHaveLength(1);
+    const page = await call('/api/content/history/o1');
+    expect(page.json.data.parentId).toBeNull();
+  });
+
+  it('其他區域不裁剪', async () => {
+    for (const [index, flag] of [...'oxxxo'].entries()) {
+      await seed({
+        id: `echoes/e${index}`,
+        sort: index,
+        type: 'cluster',
+        isPublic: flag === 'o',
+      });
+    }
+    const res = await call('/api/content/echoes/tree');
+    expect(shape(res.json.data)).toBe('e0 ? ? ? e4');
+  });
+});
+
+describe('403 不可分辨', () => {
+  beforeAll(async () => {
+    await reset();
+    await seed({ id: 'history/private' });
+    await seed({ id: 'history/removed', isPublic: true, deleted: true });
+    await seed({
+      id: 'history/locked',
+      isPublic: true,
+      metadata: { locked: true },
+    });
+    await seed({
+      id: 'history/always',
+      isPublic: true,
+      metadata: { gate: { alwaysLocked: true } },
+    });
+    await seed({
+      id: 'concepts/people',
+      type: 'type',
+      isPublic: true,
+    });
+    await setRestriction(true);
+  });
+
+  it('非公開、不存在、軟刪除等回應逐位元相同', async () => {
+    const dump = async (url: string) => {
+      const res = await call(url);
+      return JSON.stringify([res.status, [...res.headers].sort(), res.text]);
+    };
+    const expected = await dump('/api/content/history/never-existed');
+    expect(expected).toContain('login_required');
+    for (const url of [
+      '/api/content/history/private',
+      '/api/content/history/removed',
+      '/api/content/history/locked',
+      '/api/content/history/always',
+      '/api/content/concepts/people',
+    ]) {
+      expect(await dump(url), url).toBe(expected);
+    }
+  });
+});
+
+describe('/api/admin/visibility', () => {
+  const PATH = '/api/admin/visibility';
+  const admin = () => token('super_admin', 'boss');
+  const flags = async () =>
+    Object.fromEntries(
+      (
+        await db()
+          .prepare('SELECT id, is_public, updated_at FROM pages ORDER BY id')
+          .all<{ id: string; is_public: number }>()
+      ).results.map((r) => [r.id, r.is_public])
+    );
+  const put = async (body: unknown, auth?: string) =>
+    call(PATH, { method: 'PUT', token: auth ?? (await admin()), body });
+
+  beforeEach(async () => {
+    await reset();
+    await seed({ id: 'history/a' });
+    await seed({ id: 'history/a/b', parent: 'history/a' });
+    await seed({ id: 'history/a/b/c', parent: 'history/a/b' });
+    await seed({ id: 'history/a/b/d', parent: 'history/a/b', deleted: true });
+  });
+
+  it('只收 admin JWT', async () => {
+    const body = { ids: ['history/a'], isPublic: true };
+    const anonymous = await call(PATH, { method: 'PUT', body });
+    expect(anonymous.status).toBe(401);
+    expect((await put(body, API)).status).toBe(401);
+    expect((await put(body, LOBBY)).status).toBe(403);
+    expect((await put(body, await token('reader', 'x'))).status).toBe(401);
+    for (const auth of [API, await token('reader', 'x')]) {
+      expect((await call(`${PATH}?area=history`, { token: auth })).status).toBe(
+        401
+      );
+    }
+    expect((await flags())['history/a']).toBe(0);
+  });
+
+  it('批次設定並回傳實際變更的 id，不動 updated_at', async () => {
+    const before = await db()
+      .prepare("SELECT updated_at, status FROM pages WHERE id = 'history/a'")
+      .first();
+    const first = await put({ ids: ['history/a'], isPublic: true });
+    expect(first.json.data.changed).toEqual(['history/a']);
+    const second = await put({
+      ids: ['history/a', 'history/a/b'],
+      isPublic: true,
+    });
+    expect(second.json.data.changed).toEqual(['history/a/b']);
+    expect(
+      await db()
+        .prepare("SELECT updated_at, status FROM pages WHERE id = 'history/a'")
+        .first()
+    ).toEqual(before);
+  });
+
+  it('套用到子孫跳過已刪除的頁面', async () => {
+    const res = await put({
+      ids: ['history/a'],
+      isPublic: true,
+      includeDescendants: true,
+    });
+    expect(res.json.data.changed.sort()).toEqual([
+      'history/a',
+      'history/a/b',
+      'history/a/b/c',
+    ]);
+    expect((await flags())['history/a/b/d']).toBe(0);
+  });
+
+  it('同時公開祖先', async () => {
+    const res = await put({
+      ids: ['history/a/b/c'],
+      isPublic: true,
+      includeAncestors: true,
+    });
+    expect(res.json.data.changed.sort()).toEqual([
+      'history/a',
+      'history/a/b',
+      'history/a/b/c',
+    ]);
+  });
+
+  it('超過單一陳述式參數上限的批次', async () => {
+    const ids = Array.from({ length: 230 }, (_, i) => `history/n${i}`);
+    for (const id of ids) await seed({ id });
+    const res = await put({ ids, isPublic: true });
+    expect(res.json.data.changed).toHaveLength(230);
+  });
+
+  it('含軟刪除或不存在的 id 時整批拒絕', async () => {
+    const res = await put({
+      ids: ['history/a', 'history/a/b/d', 'history/none'],
+      isPublic: true,
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.data.missing).toEqual(['history/a/b/d', 'history/none']);
+    expect((await flags())['history/a']).toBe(0);
+  });
+
+  it.each([
+    [{ ids: [], isPublic: true }],
+    [{ ids: ['history/a'] }],
+    [{ ids: ['history/a'], isPublic: false, includeAncestors: true }],
+  ])('拒絕不合法的請求 %j', async (body) => {
+    expect((await put(body)).status).toBe(400);
+  });
+
+  it('讀取回報公開狀態與掛在非公開容器下的公開頁', async () => {
+    await put({ ids: ['history/a/b/c'], isPublic: true });
+    const res = await call(`${PATH}?area=history`, { token: await admin() });
+    expect(res.status).toBe(200);
+    expect(res.json.data.publicUnderPrivate).toEqual(['history/a/b/c']);
+    expect(
+      res.json.data.pages.map((p: any) => [p.id, p.isPublic])
+    ).toContainEqual(['history/a/b/c', true]);
+    expect(res.json.data.pages).toHaveLength(3);
+  });
+});
+
+describe('CORS 預檢', () => {
+  it('帶快取秒數', async () => {
+    const res = await call('/api/content/history/tree', { method: 'OPTIONS' });
+    expect(res.headers.get('Access-Control-Max-Age')).toBe('86400');
+  });
+});
+
+describe('內文清洗', () => {
+  const origins = testEnv.ALLOWED_ORIGINS;
+  beforeAll(() => {
+    testEnv.ALLOWED_ORIGINS = [
+      'http://localhost:4321',
+      'https://unforgettableeternalproject.com',
+      'https://uep.unforgettableeternalproject.com',
+      'https://*.eternity-uep.pages.dev',
+    ].join(',');
+  });
+  afterAll(() => {
+    testEnv.ALLOWED_ORIGINS = origins;
+  });
+
+  beforeEach(async () => {
+    await reset();
+    await setRestriction(true);
+    await seed({ id: 'storage/open', type: 'stuff', isPublic: true });
+    await seed({ id: 'storage/room', type: 'clearing', isPublic: true });
+    await seed({ id: 'storage/cnry-room', type: 'clearing' });
+  });
+
+  async function clean(html: string): Promise<string> {
+    await db()
+      .prepare("UPDATE pages SET content = ? WHERE id = 'storage/open'")
+      .bind(JSON.stringify(rich(html)))
+      .run();
+    const res = await call('/api/content/storage/open');
+    expect(res.status).toBe(200);
+    return res.json.data.content[0].content;
+  }
+
+  it.each([
+    'https://example.com/a',
+    'mailto:someone@example.com',
+    '#section',
+    '@page:storage/room',
+    'https://unforgettableeternalproject.com/projects/x',
+    'https://uep.unforgettableeternalproject.com/history/',
+  ])('保留連結 %s', async (href) => {
+    const html = `<a href="${href}">文字</a>`;
+    expect(await clean(html)).toBe(html);
+  });
+
+  it.each([
+    '@page:storage/cnry-room',
+    '/storage/cnry-room',
+    'storage/cnry-room',
+    '../cnry-room',
+    '//uep.unforgettableeternalproject.com/storage/cnry-room',
+    'https://uep.unforgettableeternalproject.com/storage/cnry-room',
+    'https://x.eternity-uep.pages.dev/history?page=cnry',
+    'https://uep.unforgettableeternalproject.com/admin/edit/storage/cnry-room',
+    'javascript:void(0)',
+  ])('移除連結 %s 並保留文字', async (href) => {
+    const out = await clean(`<a href="${href}" title="cnry-t">文字</a>`);
+    expect(out).toBe('<a>文字</a>');
+  });
+
+  it('媒體網址只留外部網址與資產路徑', async () => {
+    const out = await clean(
+      '<img src="/api/assets/images/a.png" alt="圖"><img src="/history/cnry-a" srcset="/history/cnry-b 1x"><video poster="cnry-c"></video><svg><a xlink:href="/history/cnry-d">x</a></svg>'
+    );
+    expect(out).toContain('src="/api/assets/images/a.png"');
+    expect(out).toContain('alt="圖"');
+    expect(out).not.toMatch(/cnry/);
+  });
+
+  const keptRoles = ['narrator', 'you', 'uep', 'sfx', 'break', 'audio-player'];
+
+  it('保留清單與清洗模組一致（新增 role 時同步分類表與測試）', () => {
+    const literal = /PRESENTATION_ROLES = new Set\(\[([^\]]*)\]\)/.exec(
+      guestViewSource
+    )![1];
+    expect([...literal.matchAll(/'([^']+)'/g)].map((m) => m[1])).toEqual(
+      keptRoles
+    );
+  });
+
+  it.each(keptRoles)('呈現用 data-role=%s 保留', async (role) => {
+    const html =
+      role === 'break'
+        ? '<hr data-role="break" data-label="轉場" />'
+        : `<div data-role="${role}">內容</div>`;
+    expect(await clean(html)).toBe(html);
+  });
+
+  it.each([
+    'echo-spot',
+    'progress-marker',
+    'visual-clue-start',
+    'visual-clue-gate',
+    'visual-clue-end',
+    'unknown-role',
+  ])('互動用 data-role=%s 移除', async (role) => {
+    expect(await clean(`<p>前</p><div data-role="${role}">cnry</div>`)).toBe(
+      '<p>前</p>'
+    );
+  });
+
+  it.each([
+    '<p>a</p data-song-title="cnry">',
+    '<p>a</p href="/history/cnry">',
+    '<p>a</p><div data-song-title="cnry"',
+    '<p>a</p><a href="/history/cnry',
+    '<p>a</p><!-- cnry',
+  ])('清不掉的殘留讓整段不回：%s', async (html) => {
+    expect(await clean(html)).not.toMatch(/cnry/);
+  });
+
+  it('首頁結構化區塊的連結與房間代號', async () => {
+    const data = {
+      roads: [
+        { href: '/history/' },
+        { href: '/history/cnry-road' },
+        { href: '/storage/room' },
+      ],
+      links: [{ href: '@page:storage/room' }, { href: '@page:storage/cnry' }],
+      areas: [{ slug: 'room' }, { slug: 'cnry-room' }],
+    };
+    await seed({
+      id: 'storage/homepage',
+      type: 'homepage',
+      content: [{ type: 'cross-road-grid', content: JSON.stringify(data) }],
+    });
+    const res = await call('/api/content/storage/homepage');
+    expect(JSON.parse(res.json.data.content[0].content)).toEqual({
+      roads: [{ href: '/history/' }, { href: '' }, { href: '/storage/room' }],
+      links: [{ href: '@page:storage/room' }, { href: '' }],
+      areas: [{ slug: 'room' }, { slug: '' }],
+    });
+  });
+});
+
+describe('開關讀取', () => {
+  const url = '/api/content/storage/private';
+
+  beforeAll(async () => {
+    await reset();
+    await seed({ id: 'storage/private', type: 'stuff' });
+  });
+
+  async function expectOpen(logs: boolean) {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const res = await call(url);
+    expect(res.status).toBe(200);
+    expect(spy.mock.calls.length > 0).toBe(logs);
+    spy.mockRestore();
+  }
+
+  it.each([
+    ['true', true],
+    ['false', false],
+    [null, false],
+  ])('值 %s', async (value, restricted) => {
+    await setRaw(value);
+    if (!restricted) return expectOpen(false);
+    expect((await call(url)).status).toBe(403);
+  });
+
+  it.each(['"true"', '1', 'oops'])('非布林值 %s 視為關閉並記錄', async (v) => {
+    await setRaw(v);
+    await expectOpen(true);
+  });
+
+  it('尚未建表時視為關閉並記錄', async () => {
+    await db()
+      .prepare('ALTER TABLE uep_settings RENAME TO uep_settings_x')
+      .run();
+    try {
+      await expectOpen(true);
+    } finally {
+      await db()
+        .prepare('ALTER TABLE uep_settings_x RENAME TO uep_settings')
+        .run();
+    }
+  });
+
+  it('缺表以外的讀取錯誤視為開啟', async () => {
+    const failing = {
+      prepare: () => ({
+        first: () => Promise.reject(new Error('D1_ERROR: network')),
+      }),
+    } as unknown as D1Database;
+    expect(await isGuestRestrictionEnabled(failing)).toBe(true);
+  });
+
+  async function setRaw(value: string | null) {
+    await setRestriction(null);
+    if (value === null) return;
+    await db()
+      .prepare(
+        "INSERT INTO uep_settings (key, value, updated_at) VALUES ('guest_restriction', ?, datetime('now'))"
+      )
+      .bind(value)
+      .run();
+  }
+});

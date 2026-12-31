@@ -106,6 +106,23 @@ import {
   stubPage,
   viewerCacheHeaders,
 } from './visibility';
+import { handleVisibilityRoutes } from './admin-visibility';
+import {
+  GUEST_ROW_COLS,
+  guestList,
+  guestMetadata,
+  guestPage,
+  guestRefsFromRows,
+  guestTree,
+  loadGuestRefs,
+} from './guest-view';
+import {
+  accessResponse,
+  isGuestReadable,
+  loginRequiredResponse,
+  resolveAccess,
+  type ViewerAccess,
+} from './viewer-access';
 import {
   buildTestSeedSnapshot,
   isTestSeedSnapshot,
@@ -237,6 +254,17 @@ function viewerJsonResponse<T>(
       ...viewerCacheHeaders(admin),
     },
   });
+}
+
+/** 限制開啟時帶 `viewer` 欄與依身分的快取；關閉時維持原回應 */
+function contentResponse<T>(
+  data: ApiResponse<T>,
+  cors: Record<string, string>,
+  access: ViewerAccess
+): Response {
+  return access.label
+    ? accessResponse(data.data, access, cors)
+    : viewerJsonResponse(data, cors, access.privileged);
 }
 
 /**
@@ -378,16 +406,16 @@ async function listPages(
   area: string,
   db: D1Database,
   cors: Record<string, string>,
-  includeDeleted = false,
-  admin = true
+  includeDeleted: boolean,
+  access: ViewerAccess
 ): Promise<Response> {
-  if (admin) {
+  if (access.privileged) {
     const query = includeDeleted
       ? `SELECT ${LIST_COLS} FROM pages WHERE area = ? ORDER BY sort_order ASC`
       : `SELECT ${LIST_COLS} FROM pages WHERE area = ? AND deleted_at IS NULL ORDER BY sort_order ASC`;
     const result = await db.prepare(query).bind(area).all<PageRow>();
     const items: PageListItem[] = (result.results || []).map(rowToListItem);
-    return viewerJsonResponse({ ok: true, data: items }, cors, true);
+    return contentResponse({ ok: true, data: items }, cors, access);
   }
 
   // 訪客：草稿不出現、靜態鎖頁標題清空（列表本身不含 metadata，
@@ -405,7 +433,7 @@ async function listPages(
     if (isStaticallyLocked(parseMetadata(row.metadata))) item.title = '';
     items.push(item);
   }
-  return viewerJsonResponse({ ok: true, data: items }, cors, false);
+  return contentResponse({ ok: true, data: items }, cors, access);
 }
 
 /** GET /api/content/:area/:slug — 取得單一頁面 */
@@ -414,9 +442,10 @@ async function getPage(
   slug: string,
   db: D1Database,
   cors: Record<string, string>,
-  includeDeleted = false,
-  admin = true
+  includeDeleted: boolean,
+  access: ViewerAccess
 ): Promise<Response> {
+  const admin = access.privileged;
   const id = `${area}/${slug}`;
   const query = includeDeleted
     ? 'SELECT * FROM pages WHERE id = ?'
@@ -431,7 +460,7 @@ async function getPage(
   const page = rowToPage(row);
   const data =
     !admin && isStaticallyLocked(page.metadata) ? stubPage(page) : page;
-  return viewerJsonResponse({ ok: true, data }, cors, admin);
+  return contentResponse({ ok: true, data }, cors, access);
 }
 
 /**
@@ -2024,7 +2053,9 @@ export default {
 
     // OPTIONS 預檢
     if (request.method === 'OPTIONS') {
-      return new Response(null, { headers: cors });
+      return new Response(null, {
+        headers: { ...cors, 'Access-Control-Max-Age': '86400' },
+      });
     }
 
     const path = url.pathname;
@@ -2202,6 +2233,16 @@ export default {
     );
     if (versionResponse) return versionResponse;
 
+    // ---- 頁面公開旗標（只收 admin JWT，自帶授權）----
+    const visibilityResponse = await handleVisibilityRoutes(
+      path,
+      request,
+      url,
+      env,
+      cors
+    );
+    if (visibilityResponse) return visibilityResponse;
+
     // ---- 內容路由授權檢查 ----
     const isWriteMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
       request.method
@@ -2262,10 +2303,12 @@ export default {
       // 不在 SQL 用 json_extract：任一列壞 JSON 會讓整條 SELECT 報錯。
       // 判定在應用層，所以 LIMIT 也只能在過濾後套用。
       // 不區分管理員：這是首頁的公開動態，對誰都是同一份清單。
+      // 訪客限制開啟時，訪客只列得到公開頁。
+      const access = await resolveAccess(request, env, url);
       const rows = (
         (
           await env.CONTENT_DB.prepare(
-            `SELECT id, area, title, slug, status, page_type, metadata, updated_at, deleted_at
+            `SELECT id, area, title, slug, status, page_type, metadata, updated_at, deleted_at${access.restricted ? ', is_public' : ''}
            FROM pages
            WHERE page_type IN (${placeholders})
              AND deleted_at IS NULL
@@ -2275,7 +2318,12 @@ export default {
             .all<PageRow>()
         ).results || []
       )
-        .filter(isPubliclyListed)
+        .filter(
+          (r) =>
+            isPubliclyListed(r) &&
+            (!access.restricted ||
+              isGuestReadable(r, parseMetadata(r.metadata)))
+        )
         .slice(0, limit);
       const items = rows.map((r) => ({
         id: r.id,
@@ -2283,10 +2331,17 @@ export default {
         title: r.title,
         slug: r.slug,
         pageType: r.page_type,
-        metadata: JSON.parse(r.metadata || '{}'),
+        metadata: access.restricted
+          ? guestMetadata(
+              parseMetadata(r.metadata) ?? {},
+              guestRefsFromRows([])
+            )
+          : JSON.parse(r.metadata || '{}'),
         updatedAt: r.updated_at,
       }));
-      return jsonResponse({ ok: true, data: items }, 200, cors, true);
+      return access.label
+        ? accessResponse(items, access, cors)
+        : jsonResponse({ ok: true, data: items }, 200, cors, true);
     }
 
     // ---- 樹狀結構路由 ----
@@ -2295,11 +2350,24 @@ export default {
       const area = treeMatch[1];
       const treeIncludeDeleted =
         url.searchParams.get('include_deleted') === 'true';
-      const admin = await isAdminViewer(request, env);
+      const access = await resolveAccess(request, env, url);
+      const admin = access.privileged;
       // 已刪除記錄只給管理員（同步／編輯器）；訪客帶這個參數直接 401，
       // 不默默降級——呼叫端漏帶認證時要大聲失敗，而不是拿到殘缺資料
       if (treeIncludeDeleted && !admin) {
         return jsonResponse({ ok: false, error: 'Unauthorized' }, 401, cors);
+      }
+      if (access.restricted) {
+        const guestRows = await env.CONTENT_DB.prepare(
+          `SELECT ${GUEST_ROW_COLS} FROM pages WHERE area = ? AND deleted_at IS NULL ORDER BY sort_order ASC`
+        )
+          .bind(area)
+          .all<PageRow>();
+        return accessResponse(
+          await guestTree(guestRows.results || [], area, env),
+          access,
+          cors
+        );
       }
       const treeQuery = treeIncludeDeleted
         ? `SELECT ${LIST_COLS}, metadata FROM pages WHERE area = ? ORDER BY sort_order ASC`
@@ -2323,7 +2391,7 @@ export default {
         );
       }
       const tree = buildTree(items);
-      return viewerJsonResponse({ ok: true, data: tree }, cors, admin);
+      return contentResponse({ ok: true, data: tree }, cors, access);
     }
 
     // ---- 圖片資源路由 (R2) ----
@@ -2498,14 +2566,31 @@ export default {
       }
 
       if (path === '/api/interlink/anchors') {
-        const admin = await isAdminViewer(request, env);
+        const access = await resolveAccess(request, env, url);
         const anchors = await findInterlinkAnchors(
           env.CONTENT_DB,
           keyType,
           key,
-          { publicView: !admin }
+          { publicView: !access.privileged || access.restricted }
         );
-        return viewerJsonResponse({ ok: true, data: { anchors } }, cors, admin);
+        if (access.restricted) {
+          const refs = await loadGuestRefs(env);
+          return accessResponse(
+            {
+              anchors: anchors
+                .filter((anchor) => refs.has(anchor.pageId))
+                // 回聲點與視覺線索的 label 是別頁的歌名／圖說快照
+                .map((anchor) =>
+                  anchor.anchorKind === 'entity-mark'
+                    ? anchor
+                    : { ...anchor, label: null }
+                ),
+            },
+            access,
+            cors
+          );
+        }
+        return contentResponse({ ok: true, data: { anchors } }, cors, access);
       }
       const anchors = await findInterlinkAnchors(env.CONTENT_DB, keyType, key);
 
@@ -2586,17 +2671,23 @@ export default {
             cors
           );
         }
+        const access = await resolveAccess(request, env, url);
+        if (access.restricted) {
+          return accessResponse({ keyMetas: {} }, access, cors);
+        }
         const metas = await findInterlinkKeyMetas(
           env.CONTENT_DB,
           keyType,
           keys
         );
-        return jsonResponse(
-          { ok: true, data: { keyMetas: metas } },
-          200,
-          cors,
-          true
-        );
+        return access.label
+          ? accessResponse({ keyMetas: metas }, access, cors)
+          : jsonResponse(
+              { ok: true, data: { keyMetas: metas } },
+              200,
+              cors,
+              true
+            );
       }
 
       if (!key) {
@@ -2606,13 +2697,19 @@ export default {
       // 公開端點刻意只回標題／說明。definitions 與 anchors 含未公開
       // 內容的頁 id 與標題，那是 usage（admin only）的範圍。
       // 前台觸發一律是匿名 fetch，這裡不可加 isAuthorized。
+      const access = await resolveAccess(request, env, url);
+      if (access.restricted) {
+        return accessResponse({ keyMeta: null }, access, cors);
+      }
       const keyMeta = await findInterlinkKeyMeta(env.CONTENT_DB, keyType, key);
-      return jsonResponse(
-        { ok: true, data: { keyMeta: keyMeta ?? null } },
-        200,
-        cors,
-        true
-      );
+      return access.label
+        ? accessResponse({ keyMeta: keyMeta ?? null }, access, cors)
+        : jsonResponse(
+            { ok: true, data: { keyMeta: keyMeta ?? null } },
+            200,
+            cors,
+            true
+          );
     }
 
     // ---- History 錨點的逐頁彙總（/admin/settings 進度總覽的標記欄）----
@@ -3127,17 +3224,53 @@ export default {
       const [, area, slug] = contentMatch;
 
       const includeDeleted = url.searchParams.get('include_deleted') === 'true';
-      const admin =
-        request.method === 'GET' ? await isAdminViewer(request, env) : true;
+      const access =
+        request.method === 'GET'
+          ? await resolveAccess(request, env, url)
+          : null;
       // 已刪除記錄只給管理員（sync 讀取靠這個參數）；訪客帶了直接 401
-      if (includeDeleted && !admin) {
+      if (includeDeleted && access && !access.privileged) {
         return jsonResponse({ ok: false, error: 'Unauthorized' }, 401, cors);
+      }
+
+      // 訪客視圖獨立走完，不與完整資料的路徑共用查詢
+      if (access?.restricted) {
+        if (!slug) {
+          const listRows = await env.CONTENT_DB.prepare(
+            `SELECT ${GUEST_ROW_COLS} FROM pages WHERE area = ? AND deleted_at IS NULL ORDER BY sort_order ASC`
+          )
+            .bind(area)
+            .all<PageRow>();
+          return accessResponse(
+            await guestList(listRows.results || [], area, env),
+            access,
+            cors
+          );
+        }
+        // 先只讀判定欄位，確認訪客可讀才讀內文：存在的非公開頁與不存在的
+        // 頁面做同樣的工作量
+        const id = `${area}/${slug}`;
+        const meta = await env.CONTENT_DB.prepare(
+          `SELECT ${GUEST_ROW_COLS} FROM pages WHERE id = ? AND deleted_at IS NULL`
+        )
+          .bind(id)
+          .first<PageRow>();
+        if (!meta || !isGuestReadable(meta, parseMetadata(meta.metadata))) {
+          return loginRequiredResponse(cors);
+        }
+        const row = await env.CONTENT_DB.prepare(
+          'SELECT * FROM pages WHERE id = ? AND deleted_at IS NULL'
+        )
+          .bind(id)
+          .first<PageRow>();
+        if (!row) return loginRequiredResponse(cors);
+        return accessResponse(await guestPage(row, env), access, cors);
       }
 
       if (!slug) {
         // /api/content/:area
-        if (request.method === 'GET')
-          return listPages(area, env.CONTENT_DB, cors, includeDeleted, admin);
+        if (access)
+          return listPages(area, env.CONTENT_DB, cors, includeDeleted, access);
         return jsonResponse(
           { ok: false, error: 'Method not allowed' },
           405,
@@ -3154,7 +3287,7 @@ export default {
             env.CONTENT_DB,
             cors,
             includeDeleted,
-            admin
+            access!
           );
         case 'PUT': {
           const body = (await request.json()) as UpsertPageRequest;
