@@ -16,6 +16,7 @@ import type {
   VersionSummary,
 } from './types';
 import { trackPublicRefs } from '../publicRefs';
+import { adminRead } from '../../../lib/adminPageRead';
 
 const BASE = '/api/page-versions';
 
@@ -350,7 +351,7 @@ export async function fetchLiveSnapshot(
 ): Promise<PageSnapshot> {
   let res: Response;
   try {
-    res = await fetch(`${apiBase}/api/content/${area}/${pageSlug}`);
+    res = await adminRead(`${apiBase}/api/content/${area}/${pageSlug}`);
   } catch {
     throw new VersionApiError('網路連線失敗，請稍後再試。', 0);
   }

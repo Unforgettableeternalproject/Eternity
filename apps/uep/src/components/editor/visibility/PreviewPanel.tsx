@@ -11,6 +11,7 @@ import {
   type GuestPageData,
   type GuestResult,
 } from './guestPreview';
+import { setDevGuestPreview } from '../../../lib/devGuestPreview';
 import { fetchVisibility, VISIBILITY_AREAS } from './visibilityApi';
 
 const DIRECT_LABEL = '直接用頁面路徑查看';
@@ -87,15 +88,30 @@ export default function PreviewPanel() {
             </button>
           ))}
         </div>
-        <button
-          type="button"
-          className="vis-btn"
-          disabled
-          title="尚未開放"
-          data-testid="reader-preview-entry"
-        >
-          用前台畫面預覽（尚未開放）
-        </button>
+        {import.meta.env.DEV ? (
+          <button
+            type="button"
+            className="vis-btn"
+            title="開新分頁以訪客身分看前台；在 DevTools（Ctrl+Shift+D）或左下角結束"
+            data-testid="reader-preview-entry"
+            onClick={() => {
+              setDevGuestPreview(true);
+              window.open('/', '_blank', 'noopener');
+            }}
+          >
+            用前台畫面預覽（開發模式）
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="vis-btn"
+            disabled
+            title="尚未開放"
+            data-testid="reader-preview-entry"
+          >
+            用前台畫面預覽（尚未開放）
+          </button>
+        )}
       </div>
       <p className="vis-muted">
         這裡顯示訪客（未登入）實際拿到的資料，不是前台的版面。

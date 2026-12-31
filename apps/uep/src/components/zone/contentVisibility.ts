@@ -36,10 +36,15 @@ interface HasMetadata {
 /** completed:* 旗標前綴（進度鎖判定用） */
 const COMPLETION_PREFIX = completionFlag('');
 
-export type LockKind = 'static' | 'progression' | 'flag';
+export type LockKind = 'static' | 'progression' | 'flag' | 'login';
 
 export function isHidden(node: HasMetadata): boolean {
   return node.metadata?.hidden === true;
+}
+
+/** Worker 給訪客的遮罩存根（沒有標題與 slug，id 是代號） */
+export function isLoginMask(node: HasMetadata): boolean {
+  return node.metadata?.loginRequired === true;
 }
 
 /**
@@ -63,6 +68,9 @@ export function getLockKind(
   nodeId?: string,
   tree?: ProgressTreeAdapter
 ): LockKind | null {
+  // 訪客遮罩存根：與進度無關，一律視為需要登入
+  if (isLoginMask(node)) return 'login';
+
   const staticLocked = node.metadata?.locked === true;
 
   // 無 progress → 只判靜態（向後相容）

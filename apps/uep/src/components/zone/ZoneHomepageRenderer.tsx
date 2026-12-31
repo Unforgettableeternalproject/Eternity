@@ -10,6 +10,7 @@ import type {
   TerminalModule,
   StorageLink,
 } from '../editor/homepage/types';
+import { withMediaUrls } from '../../lib/mediaUrl';
 import UepDialogue from '../ui/UepDialogue';
 import ZoneAtmosphere from '../ui/ZoneAtmosphere';
 
@@ -916,8 +917,8 @@ function renderStorageRoomMap(
     >
       {areas.map((area) => (
         <a
-          key={area.slug}
-          href={`?clearing=${area.slug}`}
+          key={area.slug || area.name}
+          href={area.slug ? `?clearing=${area.slug}` : ''}
           style={{
             textDecoration: 'none',
             display: 'grid',
@@ -1003,7 +1004,7 @@ function renderRichText(block: HomepageBlock): React.ReactNode {
         color: 'var(--ink-soft)',
         marginBottom: 24,
       }}
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={{ __html: withMediaUrls(html) }}
     />
   );
 }

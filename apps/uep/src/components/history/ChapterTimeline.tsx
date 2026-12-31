@@ -17,6 +17,7 @@
 import React from 'react';
 
 import { renderIcon } from '../editor/IconLibrary';
+import LoginMask from '../ui/LoginMask';
 import { isEffectivelyCompleted } from '../../progress';
 import type { ProgressState, ProgressTreeAdapter } from '../../progress';
 import {
@@ -144,6 +145,13 @@ export function ChapterTimeline({
     >
       {children.map((child) => {
         const state = computeState(child, progress, progressTree, currentId);
+        if (state.kind === 'login') {
+          return (
+            <li key={child.id} className="history-timeline-item is-login">
+              <LoginMask variant="row" />
+            </li>
+          );
+        }
         const locked = state.kind !== 'completed' && state.kind !== 'available';
         const description =
           typeof child.metadata?.description === 'string'

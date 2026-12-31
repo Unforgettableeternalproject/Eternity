@@ -13,6 +13,7 @@
  */
 
 import { getApiBase } from '../../lib/apiBase';
+import { contentFetch } from '../../lib/contentFetch';
 
 export interface StorageDialogueEntry {
   slug: string;
@@ -56,7 +57,7 @@ function flattenStuff(nodes: TreeNode[]): StorageDialogueEntry[] {
 /** 取得所有帶 gate 的 storage 條目；失敗拋出，由呼叫端靜默略過 */
 export function fetchStorageDialogueIndex(): Promise<StorageDialogueEntry[]> {
   if (cache) return cache;
-  const promise = fetch(`${getApiBase()}/api/content/storage/tree`)
+  const promise = contentFetch(`${getApiBase()}/api/content/storage/tree`)
     .then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json() as Promise<{ ok: boolean; data?: TreeNode[] }>;

@@ -457,3 +457,44 @@ describe('印記即時同步（progress → session）', () => {
     expect(uepReaderAuth.getSession()).toBeNull();
   });
 });
+
+describe('限制開啟時的登出', () => {
+  const RESTRICTION = 'uep.viewer.restriction.v1';
+  const SNAPSHOT = 'uep.reader.guest-progress.v1';
+  const PROGRESS = 'uep.progress.v1';
+
+  beforeEach(() => {
+    delete window.__uepViewer;
+    fetchMock.mockImplementation(() =>
+      Promise.resolve(jsonResponse({ ok: true, data: null }))
+    );
+    window.localStorage.setItem(SESSION_KEY, JSON.stringify(AUTH_DATA));
+    window.localStorage.setItem(
+      SNAPSHOT,
+      JSON.stringify({ completedPageIds: ['history/old-guest'] })
+    );
+  });
+
+  afterEach(() => delete window.__uepViewer);
+
+  it('不還原限制開啟前的訪客快照，本機鏡像整份刪掉', async () => {
+    window.localStorage.setItem(RESTRICTION, 'on');
+    const { uepReaderAuth } = await freshAuth();
+    await uepReaderAuth.logout();
+    expect(window.localStorage.getItem(SNAPSHOT)).toBeNull();
+    expect(window.localStorage.getItem(PROGRESS)).toBeNull();
+  });
+
+  it('多個來源同時發現過期：只登出、只提示一次', async () => {
+    const info = vi.fn();
+    window.__uepToastManager = {
+      info,
+      warning: vi.fn(),
+    } as unknown as typeof window.__uepToastManager;
+    const { uepReaderAuth } = await freshAuth();
+    await Promise.all([uepReaderAuth.logout(true), uepReaderAuth.logout(true)]);
+    await uepReaderAuth.logout(true);
+    expect(info).toHaveBeenCalledTimes(1);
+    delete window.__uepToastManager;
+  });
+});

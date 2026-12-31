@@ -1,0 +1,370 @@
+{
+  "storageTree": {
+    "ok": true,
+    "data": [
+      {
+        "id": "storage/boxes",
+        "title": "箱子",
+        "slug": "boxes",
+        "sortOrder": 0,
+        "pageType": "clearing",
+        "depth": 0,
+        "status": "synced",
+        "metadata": {},
+        "children": [
+          {
+            "id": "storage/boxes/open",
+            "title": "公開的紙箱",
+            "slug": "boxes/open",
+            "sortOrder": 0,
+            "pageType": "stuff",
+            "depth": 1,
+            "status": "synced",
+            "metadata": {},
+            "children": []
+          },
+          {
+            "id": "masked-hKlsDIWn6fw1WoFyv-xyiw",
+            "parentId": "storage/boxes",
+            "area": "storage",
+            "depth": 1,
+            "pageType": "stuff",
+            "sortOrder": 1,
+            "title": "",
+            "slug": "",
+            "metadata": {
+              "loginRequired": true
+            },
+            "children": []
+          }
+        ]
+      }
+    ],
+    "viewer": "guest"
+  },
+  "echoesTree": {
+    "ok": true,
+    "data": [
+      {
+        "id": "echoes/areas",
+        "title": "區域",
+        "slug": "areas",
+        "sortOrder": 0,
+        "pageType": "cluster",
+        "depth": 0,
+        "status": "synced",
+        "metadata": {},
+        "children": [
+          {
+            "id": "echoes/areas/cat",
+            "title": "分類",
+            "slug": "areas/cat",
+            "sortOrder": 0,
+            "pageType": "subcategory",
+            "depth": 1,
+            "status": "synced",
+            "metadata": {},
+            "children": [
+              {
+                "id": "echoes/areas/cat/a",
+                "title": "可以看的歌",
+                "slug": "areas/cat/a",
+                "sortOrder": 0,
+                "pageType": "song",
+                "depth": 2,
+                "status": "synced",
+                "metadata": {
+                  "spoilerLevel": 0,
+                  "audioFile": "audio/a.mp3"
+                },
+                "children": []
+              },
+              {
+                "id": "echoes/areas/cat/b",
+                "title": "劇透的歌名",
+                "slug": "areas/cat/b",
+                "sortOrder": 1,
+                "pageType": "song",
+                "depth": 2,
+                "status": "synced",
+                "metadata": {
+                  "spoilerLevel": 3,
+                  "audioFile": "audio/b.mp3"
+                },
+                "children": []
+              },
+              {
+                "id": "masked-e_FPk_gdQLFiTzVfVnTZ5Q",
+                "parentId": "echoes/areas/cat",
+                "area": "echoes",
+                "depth": 2,
+                "pageType": "song",
+                "sortOrder": 2,
+                "title": "",
+                "slug": "",
+                "metadata": {
+                  "loginRequired": true
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "viewer": "guest"
+  },
+  "echoesCategory": {
+    "ok": true,
+    "data": {
+      "id": "echoes/areas/cat",
+      "area": "echoes",
+      "title": "分類",
+      "slug": "areas/cat",
+      "sortOrder": 0,
+      "content": [
+        {
+          "id": "b1",
+          "type": "rich_text",
+          "content": "<p>分類引言</p>",
+          "attrs": {}
+        }
+      ],
+      "sourceFile": null,
+      "baseContentHash": null,
+      "status": "synced",
+      "metadata": {},
+      "parentId": "echoes/areas",
+      "depth": 1,
+      "pageType": "subcategory",
+      "deletedAt": null
+    },
+    "viewer": "guest"
+  },
+  "visualsTree": {
+    "ok": true,
+    "data": [
+      {
+        "id": "visuals/profiles",
+        "title": "檔案",
+        "slug": "profiles",
+        "sortOrder": 0,
+        "pageType": "division",
+        "depth": 0,
+        "status": "synced",
+        "metadata": {},
+        "children": [
+          {
+            "id": "visuals/profiles/people",
+            "title": "人物",
+            "slug": "profiles/people",
+            "sortOrder": 0,
+            "pageType": "subcategory",
+            "depth": 1,
+            "status": "synced",
+            "metadata": {},
+            "children": [
+              {
+                "id": "visuals/profiles/people/a",
+                "title": "公開畫廊",
+                "slug": "profiles/people/a",
+                "sortOrder": 0,
+                "pageType": "gallery",
+                "depth": 2,
+                "status": "synced",
+                "metadata": {
+                  "images": [
+                    {
+                      "id": "i1",
+                      "file": "images/a.png",
+                      "caption": "圖說"
+                    }
+                  ]
+                },
+                "children": []
+              },
+              {
+                "id": "masked-wrYvYYY6iaYZL3rCgK_fYw",
+                "parentId": "visuals/profiles/people",
+                "area": "visuals",
+                "depth": 2,
+                "pageType": "gallery",
+                "sortOrder": 1,
+                "title": "",
+                "slug": "",
+                "metadata": {
+                  "loginRequired": true
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "viewer": "guest"
+  },
+  "loginRequired": {
+    "ok": false,
+    "error": "login_required",
+    "viewer": "guest"
+  },
+  "conceptsTree": {
+    "ok": true,
+    "data": [
+      {
+        "id": "concepts/server/records",
+        "title": "紀錄",
+        "slug": "server/records",
+        "sortOrder": 0,
+        "pageType": "stack",
+        "depth": 0,
+        "status": "synced",
+        "metadata": {
+          "stack_style": "dossier"
+        },
+        "children": [
+          {
+            "id": "concepts/server/records/open",
+            "title": "公開條目頁",
+            "slug": "server/records/open",
+            "sortOrder": 0,
+            "pageType": "type",
+            "depth": 1,
+            "status": "synced",
+            "metadata": {
+              "stack_style": "dossier"
+            },
+            "children": []
+          },
+          {
+            "id": "masked-iCuvYSu2jScEkaVYlG2xeQ",
+            "parentId": "concepts/server/records",
+            "area": "concepts",
+            "depth": 1,
+            "pageType": "type",
+            "sortOrder": 1,
+            "title": "",
+            "slug": "",
+            "metadata": {
+              "loginRequired": true
+            },
+            "children": []
+          }
+        ]
+      }
+    ],
+    "viewer": "guest"
+  },
+  "conceptsPage": {
+    "ok": true,
+    "data": {
+      "id": "concepts/server/records/open",
+      "area": "concepts",
+      "title": "公開條目頁",
+      "slug": "server/records/open",
+      "sortOrder": 0,
+      "content": [
+        {
+          "id": "b1",
+          "type": "dossier",
+          "content": "{\"variants\":[{\"id\":\"v\",\"label\":\"\",\"subcategories\":[{\"label\":\"分類\",\"groups\":[{\"label\":\"\",\"entries\":[{\"name\":\"可見條目\"}]}]}]}]}",
+          "attrs": {}
+        }
+      ],
+      "sourceFile": null,
+      "baseContentHash": null,
+      "status": "synced",
+      "metadata": {
+        "stack_style": "dossier"
+      },
+      "parentId": "concepts/server/records",
+      "depth": 1,
+      "pageType": "type",
+      "deletedAt": null
+    },
+    "viewer": "guest"
+  },
+  "historyTree": {
+    "ok": true,
+    "data": [
+      {
+        "id": "history/c1",
+        "title": "第一章",
+        "slug": "c1",
+        "sortOrder": 0,
+        "pageType": "chapter",
+        "depth": 0,
+        "status": "synced",
+        "metadata": {},
+        "children": [
+          {
+            "id": "history/c1/a1",
+            "title": "第一卷",
+            "slug": "c1/a1",
+            "sortOrder": 0,
+            "pageType": "arc",
+            "depth": 1,
+            "status": "synced",
+            "metadata": {},
+            "children": [
+              {
+                "id": "history/c1/a1/open",
+                "title": "公開段落",
+                "slug": "c1/a1/open",
+                "sortOrder": 0,
+                "pageType": "section",
+                "depth": 2,
+                "status": "synced",
+                "metadata": {},
+                "children": []
+              },
+              {
+                "id": "masked-k1JKBinmQoWbBpbEa9-Bew",
+                "parentId": "history/c1/a1",
+                "area": "history",
+                "depth": 2,
+                "pageType": "section",
+                "sortOrder": 1,
+                "title": "",
+                "slug": "",
+                "metadata": {
+                  "loginRequired": true
+                },
+                "children": []
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "viewer": "guest"
+  },
+  "historyPage": {
+    "ok": true,
+    "data": {
+      "id": "history/c1/a1/open",
+      "area": "history",
+      "title": "公開段落",
+      "slug": "c1/a1/open",
+      "sortOrder": 0,
+      "content": [
+        {
+          "id": "b1",
+          "type": "rich_text",
+          "content": "<p>可讀的內文</p>",
+          "attrs": {}
+        }
+      ],
+      "sourceFile": null,
+      "baseContentHash": null,
+      "status": "synced",
+      "metadata": {},
+      "parentId": "history/c1/a1",
+      "depth": 2,
+      "pageType": "section",
+      "deletedAt": null
+    },
+    "viewer": "guest"
+  }
+}

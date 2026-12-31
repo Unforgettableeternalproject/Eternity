@@ -137,6 +137,8 @@ export interface ViewerAccess {
   label: ViewerKind | null;
   /** admin 以 `?as=guest` 預覽訪客視圖 */
   preview: boolean;
+  /** 開關讀不到、暫時視為開啟 */
+  assumed?: boolean;
 }
 
 export async function resolveAccess(
@@ -154,7 +156,8 @@ export async function resolveAccess(
       preview: true,
     };
   }
-  if (!(await isGuestRestrictionEnabled(env.CONTENT_DB))) {
+  const restriction = await readGuestRestriction(env.CONTENT_DB);
+  if (restriction === false) {
     return {
       privileged: privileged !== null,
       restricted: false,
@@ -168,6 +171,8 @@ export async function resolveAccess(
     restricted: kind === 'guest',
     label: kind,
     preview: false,
+    // 開關讀不到、保守視為開啟：放行照舊，但回應不可進共用快取
+    assumed: restriction === null,
   };
 }
 
@@ -257,7 +262,7 @@ export async function createIdMasker(
 export function accessCacheHeaders(
   access: ViewerAccess
 ): Record<string, string> {
-  const shared = access.restricted && !access.preview;
+  const shared = access.restricted && !access.preview && !access.assumed;
   return {
     'Cache-Control': shared
       ? 'public, s-maxage=60, max-age=10'

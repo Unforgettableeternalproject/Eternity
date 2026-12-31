@@ -88,6 +88,7 @@ import {
   type EchoPreviewTrack,
 } from './echoes/echoPreview';
 import { getApiBase } from '../lib/apiBase';
+import { contentFetch } from '../lib/contentFetch';
 
 const API_BASE = getApiBase();
 
@@ -224,7 +225,7 @@ export default function IslandHost() {
         }
         const songUrl = `${API_BASE}/api/echoes/song?id=${encodeURIComponent(binding.id)}`;
         return Promise.all([
-          fetch(songUrl, { signal }).then((response) => response.json()),
+          contentFetch(songUrl, { signal }).then((response) => response.json()),
           fetchZoneProgressTree('echoes'),
         ]);
       })()
@@ -346,7 +347,9 @@ export default function IslandHost() {
         }
         const galleryUrl = `${API_BASE}/api/visuals/gallery?id=${encodeURIComponent(binding.id)}`;
         return Promise.all([
-          fetch(galleryUrl, { signal }).then((response) => response.json()),
+          contentFetch(galleryUrl, { signal }).then((response) =>
+            response.json()
+          ),
           fetchZoneProgressTree('visuals'),
         ]);
       })()

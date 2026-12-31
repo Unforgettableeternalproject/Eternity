@@ -14,6 +14,7 @@ import {
 } from './editorHelpers';
 import { adminHref } from './editorHost';
 import { trackPublicRefs } from './publicRefs';
+import { adminRead } from '../../lib/adminPageRead';
 
 interface GalleryItem {
   id: string;
@@ -72,7 +73,7 @@ export default function VisualsSubcatEditor({
   const fetchGalleries = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/content/${area}/tree`);
+      const res = await adminRead(`${apiBase}/api/content/${area}/tree`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       if (!json.ok) return;

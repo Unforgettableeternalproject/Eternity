@@ -1,0 +1,54 @@
+/* 訪客遮罩——用 currentColor 疊色，亮暗主題與各 zone 底色都成立 */
+.uep-login-mask {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  box-sizing: border-box;
+  border: 1px dashed color-mix(in srgb, currentColor 45%, transparent);
+  border-radius: 8px;
+  background: repeating-linear-gradient(
+    -45deg,
+    transparent 0 6px,
+    color-mix(in srgb, currentColor 7%, transparent) 6px 12px
+  );
+  color: var(--ink-soft, #6b675c);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  transition:
+    color 0.2s ease,
+    border-color 0.2s ease;
+}
+
+.uep-login-mask:hover,
+.uep-login-mask:focus-visible {
+  color: var(--ink, #2b2a26);
+  border-style: solid;
+}
+
+.uep-login-mask:focus-visible {
+  outline: 2px solid var(--uep-gold, #d5b618);
+  outline-offset: 2px;
+}
+
+.uep-login-mask--card {
+  flex-direction: column;
+  min-height: 6rem;
+  width: 100%;
+  padding: 1rem;
+}
+
+.uep-login-mask--row {
+  width: 100%;
+  min-height: 2rem;
+  padding: 0.3rem 0.75rem;
+  justify-content: flex-start;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uep-login-mask {
+    transition: none;
+  }
+}

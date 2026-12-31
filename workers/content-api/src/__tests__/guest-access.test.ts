@@ -14,6 +14,7 @@ import {
 import adminVisibilitySource from '../admin-visibility.ts?raw';
 import { signJwt } from '../auth';
 import guestViewSource from '../guest-view.ts?raw';
+import guestContract from './fixtures/guest-contract.json';
 import indexSource from '../index.ts?raw';
 import pageVersionsSource from '../page-versions.ts?raw';
 import rootRoutesSource from '../root-routes.ts?raw';
@@ -462,6 +463,10 @@ const anchorsQuery = '?keyType=entity&key=hero';
 /** key 是原始碼裡的路徑字串或正規式 */
 const ROUTES: Record<string, Route> = {
   '/api/auth/login': { kind: 'no-get', get: ['/api/auth/login'] },
+  '/api/viewer/restriction': {
+    kind: 'public',
+    get: ['/api/viewer/restriction'],
+  },
   '/api/auth/me': { kind: 'auth', get: ['/api/auth/me'] },
   '/api/auth/bootstrap': { kind: 'no-get', get: ['/api/auth/bootstrap'] },
   '/api/assets': { kind: 'auth', get: ['/api/assets'] },
@@ -1725,6 +1730,43 @@ describe('開關讀取', () => {
     expect(await readGuestRestriction(db())).toBe(true);
   });
 
+  it('確認端點分得出開啟、關閉與讀不到，且不可快取', async () => {
+    const ask = async () => {
+      const res = await call('/api/viewer/restriction');
+      expect(res.status).toBe(200);
+      expect(res.headers.get('Cache-Control')).toBe('no-store');
+      return res.json.data;
+    };
+    await setRestriction(true);
+    expect(await ask()).toEqual({ restriction: 'on' });
+    await setRestriction(false);
+    expect(await ask()).toEqual({ restriction: 'off' });
+
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await db()
+      .prepare('ALTER TABLE uep_settings RENAME COLUMN value TO value_x')
+      .run();
+    resetGuestRestrictionCache();
+    try {
+      expect(await ask()).toEqual({ restriction: 'unknown' });
+      // 放行邏輯不變：內容仍照訪客視圖回應，只是不進共用快取
+      const content = await call(url);
+      expect(content.status).toBe(403);
+      const tree = await call('/api/content/storage/tree');
+      expect(tree.json.viewer).toBe('guest');
+      expect(tree.headers.get('Cache-Control')).toBe('private, no-store');
+    } finally {
+      await db()
+        .prepare('ALTER TABLE uep_settings RENAME COLUMN value_x TO value')
+        .run();
+      resetGuestRestrictionCache();
+      spy.mockRestore();
+    }
+    await setRestriction(true);
+    const tree = await call('/api/content/storage/tree');
+    expect(tree.headers.get('Cache-Control')).toContain('s-maxage=60');
+  });
+
   async function setRaw(value: string | null) {
     await setRestriction(null);
     if (value === null) return;
@@ -1893,5 +1935,224 @@ describe('/api/admin/concepts-visibility', () => {
     expect(res.json.data.pages[0].hidden).toEqual([
       { label: 'AD 1 年', path: [], reason: 'page_closed', focus: [0] },
     ]);
+  });
+});
+
+/**
+ * 前台測試吃同一份樣本（`fixtures/guest-contract.json`）。訪客回應的形狀改了
+ * 這裡會紅：更新樣本後，前台測試跟著用新形狀驗一次。
+ */
+describe('訪客回應的契約樣本', () => {
+  beforeAll(async () => {
+    await reset();
+    await seed({
+      id: 'storage/boxes',
+      type: 'clearing',
+      title: '箱子',
+      isPublic: true,
+    });
+    await seed({
+      id: 'storage/boxes/open',
+      type: 'stuff',
+      title: '公開的紙箱',
+      parent: 'storage/boxes',
+      depth: 1,
+      isPublic: true,
+    });
+    await seed({
+      id: 'storage/boxes/sealed',
+      type: 'stuff',
+      parent: 'storage/boxes',
+      depth: 1,
+      sort: 1,
+    });
+    await seed({
+      id: 'echoes/areas',
+      type: 'cluster',
+      title: '區域',
+      isPublic: true,
+    });
+    await seed({
+      id: 'echoes/areas/cat',
+      type: 'subcategory',
+      title: '分類',
+      parent: 'echoes/areas',
+      depth: 1,
+      isPublic: true,
+      content: rich('<p>分類引言</p>'),
+    });
+    await seed({
+      id: 'echoes/areas/cat/a',
+      type: 'song',
+      title: '可以看的歌',
+      parent: 'echoes/areas/cat',
+      depth: 2,
+      isPublic: true,
+      metadata: { audioFile: 'audio/a.mp3', spoilerLevel: 0 },
+    });
+    await seed({
+      id: 'echoes/areas/cat/b',
+      type: 'song',
+      title: '劇透的歌名',
+      parent: 'echoes/areas/cat',
+      depth: 2,
+      sort: 1,
+      isPublic: true,
+      metadata: { spoilerLevel: 3, audioFile: 'audio/b.mp3' },
+    });
+    await seed({
+      id: 'echoes/areas/cat/c',
+      type: 'song',
+      parent: 'echoes/areas/cat',
+      depth: 2,
+      sort: 2,
+      metadata: secretMetadata,
+    });
+    await seed({
+      id: 'visuals/profiles',
+      type: 'division',
+      title: '檔案',
+      isPublic: true,
+    });
+    await seed({
+      id: 'visuals/profiles/people',
+      type: 'subcategory',
+      title: '人物',
+      parent: 'visuals/profiles',
+      depth: 1,
+      isPublic: true,
+    });
+    await seed({
+      id: 'visuals/profiles/people/a',
+      type: 'gallery',
+      title: '公開畫廊',
+      parent: 'visuals/profiles/people',
+      depth: 2,
+      isPublic: true,
+      metadata: {
+        images: [{ id: 'i1', file: 'images/a.png', caption: '圖說' }],
+      },
+    });
+    await seed({
+      id: 'visuals/profiles/people/b',
+      type: 'gallery',
+      parent: 'visuals/profiles/people',
+      depth: 2,
+      sort: 1,
+      metadata: secretMetadata,
+    });
+    await seed({
+      id: 'concepts/server/records',
+      type: 'stack',
+      title: '紀錄',
+      isPublic: true,
+      metadata: { stack_style: 'dossier' },
+    });
+    await seed({
+      id: 'concepts/server/records/open',
+      type: 'type',
+      title: '公開條目頁',
+      parent: 'concepts/server/records',
+      depth: 1,
+      isPublic: true,
+      metadata: { stack_style: 'dossier' },
+      content: [
+        {
+          id: 'b1',
+          type: 'dossier',
+          content: JSON.stringify({
+            variants: [
+              {
+                id: 'v',
+                label: '',
+                subcategories: [
+                  {
+                    label: '分類',
+                    groups: [
+                      {
+                        label: '',
+                        entries: [
+                          {
+                            name: '可見條目',
+                            sourcePageIds: ['history/c1/a1/open'],
+                          },
+                        ],
+                      },
+                      {
+                        label: '未開放',
+                        gate: { requiresFlags: ['never'] },
+                        entries: [{ name: '藏住的條目' }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+      ],
+    });
+    await seed({
+      id: 'concepts/server/records/sealed',
+      type: 'type',
+      parent: 'concepts/server/records',
+      depth: 1,
+      sort: 1,
+    });
+    await seed({
+      id: 'history/c1',
+      type: 'chapter',
+      title: '第一章',
+      isPublic: true,
+    });
+    await seed({
+      id: 'history/c1/a1',
+      type: 'arc',
+      title: '第一卷',
+      parent: 'history/c1',
+      depth: 1,
+      isPublic: true,
+    });
+    await seed({
+      id: 'history/c1/a1/open',
+      type: 'section',
+      title: '公開段落',
+      parent: 'history/c1/a1',
+      depth: 2,
+      isPublic: true,
+      content: rich('<p>可讀的內文</p>'),
+    });
+    await seed({
+      id: 'history/c1/a1/sealed',
+      type: 'section',
+      parent: 'history/c1/a1',
+      depth: 2,
+      sort: 1,
+    });
+    await setRestriction(true);
+  });
+
+  /** 時間戳與建立時間每次不同，不在契約內 */
+  const stable = (value: unknown): unknown =>
+    JSON.parse(
+      JSON.stringify(value, (key, v) =>
+        key === 'updatedAt' || key === 'createdAt' ? undefined : v
+      )
+    );
+  const body = async (url: string) => stable((await call(url)).json);
+
+  it('遮罩存根、公開頁、歌曲 spoilerLevel 與畫廊的形狀不變', async () => {
+    const actual = {
+      storageTree: await body('/api/content/storage/tree'),
+      echoesTree: await body('/api/content/echoes/tree'),
+      echoesCategory: await body('/api/content/echoes/areas/cat'),
+      visualsTree: await body('/api/content/visuals/tree'),
+      loginRequired: await body('/api/content/storage/boxes/sealed'),
+      conceptsTree: await body('/api/content/concepts/tree'),
+      conceptsPage: await body('/api/content/concepts/server/records/open'),
+      historyTree: await body('/api/content/history/tree'),
+      historyPage: await body('/api/content/history/c1/a1/open'),
+    };
+    expect(actual).toEqual(guestContract);
   });
 });

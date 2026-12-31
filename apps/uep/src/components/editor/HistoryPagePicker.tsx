@@ -1,5 +1,6 @@
 /** History 頁面挑選清單：解鎖條件的「需先讀完」與條目的「來源頁」共用 */
 import React, { useCallback, useRef, useState } from 'react';
+import { adminRead } from '../../lib/adminPageRead';
 
 export interface PickerPageNode {
   id: string;
@@ -18,7 +19,7 @@ export function useHistoryTree(apiBase: string) {
     loaded.current = true;
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/content/history/tree`);
+      const res = await adminRead(`${apiBase}/api/content/history/tree`);
       const json = await res.json();
       if (json.ok) setTree(json.data || []);
     } catch {

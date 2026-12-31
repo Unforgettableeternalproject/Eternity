@@ -13,6 +13,7 @@ import { deriveSongCategoryFromPageId } from './echoesCategory';
 import EntityKeyField, { ENTITY_KEY_PATTERN } from './EntityKeyField';
 import GateConditionEditor from './GateConditionEditor';
 import { UploadSpinner } from './UploadSpinner';
+import { adminRead } from '../../lib/adminPageRead';
 
 interface EchoesEditorBodyProps {
   accent: string;
@@ -471,7 +472,7 @@ export default function EchoesEditorBody({
   useEffect(() => {
     const controller = new AbortController();
     setEntityKeyCheckStatus('loading');
-    fetch(`${apiBase}/api/content/echoes/tree`, {
+    adminRead(`${apiBase}/api/content/echoes/tree`, {
       signal: controller.signal,
     })
       .then((response) => {

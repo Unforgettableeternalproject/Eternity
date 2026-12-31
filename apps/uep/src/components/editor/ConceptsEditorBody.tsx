@@ -48,6 +48,7 @@ import type {
   ConceptsData,
 } from '../concepts/types';
 import { padValueLabels, sectionValueColumns } from '../concepts/diffTable';
+import { adminRead } from '../../lib/adminPageRead';
 
 // ── 型別 ──────────────────────────────────────────────────────────
 
@@ -287,7 +288,7 @@ export default function ConceptsEditorBody({
     let cancelled = false;
     (async () => {
       try {
-        const res = await fetch(`${apiBase}/api/concepts/entity-index`);
+        const res = await adminRead(`${apiBase}/api/concepts/entity-index`);
         if (!res.ok) return;
         const json = (await res.json()) as {
           ok: boolean;

@@ -1,3 +1,5 @@
+import { mediaUrl } from '../../lib/mediaUrl';
+
 export const UEP_ECHO_PREVIEW_EVENT = 'uep:echo-preview';
 export const UEP_ECHO_SPOT_WAITING_EVENT = 'uep:echo-spot-waiting';
 
@@ -74,8 +76,7 @@ export function buildEchoAudioUrl(apiBase: string, key: string): string {
   const clean = key.startsWith('/api/assets/')
     ? key.slice('/api/assets/'.length)
     : key;
-  return `${apiBase}/api/assets/${clean
-    .split('/')
-    .map(encodeURIComponent)
-    .join('/')}`;
+  return mediaUrl(
+    `${apiBase}/api/assets/${clean.split('/').map(encodeURIComponent).join('/')}`
+  );
 }

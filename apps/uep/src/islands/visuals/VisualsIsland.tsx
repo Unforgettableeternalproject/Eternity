@@ -41,12 +41,13 @@ import type { PhantomGallery, PhantomImage } from './phantomBridge';
 
 import islandCss from './VisualsIsland.css?inline';
 import { useDeferredStyle } from '../useDeferredStyle';
+import { assetUrl } from '../../lib/mediaUrl';
 
 const API_BASE = getApiBase();
 
 /** 裸 R2 key → 資產 URL（文件站 bucket，同 Reader 的 buildImageUrl） */
 function imageUrl(key: string): string {
-  return `${API_BASE}/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`;
+  return assetUrl(key);
 }
 
 /** 來源標籤（caption 列的小字） */

@@ -12,10 +12,18 @@
 
 import React, { useEffect, useState } from 'react';
 
-import { isTestMode } from '../../lib/apiBase';
+import { getReaderAuth } from '../../auth/readerAuth';
+import {
+  getRestrictionState,
+  isGuestView,
+  ONBOARDED_KEY,
+  VIEWER_CHANGE_EVENT,
+} from '../../lib/viewerState';
 import { wipeLocalIdentity } from '../../lib/wipeLocalIdentity';
 import { PROGRESS_STORAGE_KEY } from '../../progress/adapters';
 import { getProgressManager } from '../../progress/progressStore';
+import type { ProgressState } from '../../progress/types';
+import { WELCOME_DONE_EVENT } from './GlobalWelcomeHost';
 import ObserverGate from './ObserverGate';
 
 import './OnboardingGate.css';
@@ -28,9 +36,7 @@ import './OnboardingGate.css';
  * （2026-07-26 補上——先前是唯一漏掉隔離的一把，導致在同一瀏覽器
  * 切換 test／正式時，入站儀式會因為另一環境早已寫入而被靜默跳過）。
  */
-export const ONBOARDED_KEY = isTestMode()
-  ? 'uep.onboarded.v1:test'
-  : 'uep.onboarded.v1';
+export { ONBOARDED_KEY };
 
 type Stage = 'hidden' | 'choice' | 'observer-gate';
 
@@ -79,6 +85,16 @@ function markOnboarded(): void {
   } catch {
     // 寫不進去就算了——下次會再問一次，不阻斷
   }
+}
+
+function isPristine(state: ProgressState): boolean {
+  return (
+    state.view === 'explorer' &&
+    !state.observerEver &&
+    state.completedPageIds.length === 0 &&
+    state.lastVisitedPageId === null &&
+    Object.keys(state.pageMarkers).length === 0
+  );
 }
 
 /** 儀式期間掛在 body 上的 class，讓浮島等固定元素能被 CSS 一律隱藏
@@ -145,23 +161,75 @@ export default function OnboardingGate() {
     };
   }, [stage]);
   useEffect(() => {
-    if (hasIdentityRecord()) {
-      // 舊使用者（有進度無標記）：靜默補標記
-      try {
-        if (window.localStorage.getItem(ONBOARDED_KEY) === null) {
-          markOnboarded();
+    let cancelled = false;
+    let stopWaiting: (() => void) | null = null;
+
+    // 掛載當下就記下：等待限制狀態期間，本頁自己可能已寫入進度
+    const hadRecord = hasIdentityRecord();
+
+    /** 限制關閉：無身分紀錄的訪客在首次造訪時選擇視角 */
+    const openForVisitor = () => {
+      if (hadRecord) {
+        // 舊使用者（有進度無標記）：靜默補標記
+        try {
+          if (window.localStorage.getItem(ONBOARDED_KEY) === null) {
+            markOnboarded();
+          }
+        } catch {
+          /* 忽略 */
         }
-      } catch {
-        /* 忽略 */
+        return;
       }
-      return;
-    }
-    // 無身分紀錄：非主頁一律先導回主頁進行儀式
-    if (window.location.pathname !== '/') {
-      window.location.replace('/');
-      return;
-    }
-    setStage('choice');
+      // 無身分紀錄：非主頁一律先導回主頁進行儀式
+      if (window.location.pathname !== '/') {
+        window.location.replace('/');
+        return;
+      }
+      setStage('choice');
+    };
+
+    /** 限制開啟：訪客沒有視角可選，儀式移到首次登入之後 */
+    const openForAccount = async () => {
+      const auth = getReaderAuth();
+      if (!auth.isLoggedIn()) return;
+      await auth.whenProgressLoaded();
+      if (cancelled || !auth.isLoggedIn()) return;
+      try {
+        if (window.localStorage.getItem(ONBOARDED_KEY) !== null) return;
+      } catch {
+        return;
+      }
+      // 帳號已經有足跡（換裝置登入）：靜默補標記
+      if (!isPristine(getProgressManager().getState())) {
+        markOnboarded();
+        return;
+      }
+      // 歡迎儀式播完才接著出現
+      if (document.documentElement.classList.contains('uep-welcome-pending')) {
+        const show = () => setStage('choice');
+        window.addEventListener(WELCOME_DONE_EVENT, show, { once: true });
+        stopWaiting = () =>
+          window.removeEventListener(WELCOME_DONE_EVENT, show);
+        return;
+      }
+      setStage('choice');
+    };
+
+    // 之後才確認限制開啟：訪客已開啟的儀式收掉
+    const onViewerChange = () => {
+      if (isGuestView()) setStage('hidden');
+    };
+    window.addEventListener(VIEWER_CHANGE_EVENT, onViewerChange);
+
+    // 還不知道限制是否開啟時照關閉處理，不等待
+    if (getRestrictionState() === 'on') void openForAccount();
+    else openForVisitor();
+
+    return () => {
+      cancelled = true;
+      stopWaiting?.();
+      window.removeEventListener(VIEWER_CHANGE_EVENT, onViewerChange);
+    };
   }, []);
 
   if (stage === 'hidden') return null;
@@ -237,11 +305,13 @@ export default function OnboardingGate() {
         {/* 已註冊者的捷徑（S7 驗收 #1）：直接前往登入頁，
             不標記 onboarded——登入成功後進度鏡像落地即視為已完成儀式；
             中途折返則下次來訪儀式照常出現 */}
-        <div className="uep-onboard__login">
-          <a className="uep-onboard__login-link" href="/login?return=%2F">
-            已經銘刻過記錄？直接登入 ▸
-          </a>
-        </div>
+        {!getReaderAuth().isLoggedIn() && (
+          <div className="uep-onboard__login">
+            <a className="uep-onboard__login-link" href="/login?return=%2F">
+              已經銘刻過記錄？直接登入 ▸
+            </a>
+          </div>
+        )}
       </div>
     </div>
   );

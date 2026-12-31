@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { formatInterlinkKey } from './editorHelpers';
 import type { VisualClueTargetType } from './VisualClueNode';
+import { adminRead } from '../../lib/adminPageRead';
 
 /** picker 選中的 gallery 目標（Visual Clue 錨點的引用 + 快照） */
 export interface VisualsGalleryChoice {
@@ -145,7 +146,7 @@ export default function VisualsGalleryPicker({
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    fetch(`${apiBase}/api/content/visuals/tree`, {
+    adminRead(`${apiBase}/api/content/visuals/tree`, {
       signal: controller.signal,
     })
       .then(async (response) => {

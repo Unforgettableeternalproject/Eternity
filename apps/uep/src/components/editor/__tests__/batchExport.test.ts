@@ -335,3 +335,50 @@ describe('zip', () => {
     );
   });
 });
+
+describe('匯出輸出不含 media token', () => {
+  const content = [
+    {
+      id: 'b1',
+      type: 'rich_text',
+      content:
+        '<p><img src="/api/assets/images/a.png?mt=123.sig"></p>' +
+        '<p><a href="/api/assets/files/b.pdf?v=1&mt=123.sig">附件</a></p>' +
+        '<p><a href="https://elsewhere.test/?mt=8">外站</a></p>',
+    },
+  ];
+  const fetchPage = async () =>
+    pageResponse({ title: 't', pageType: 'section', content, metadata: {} });
+  const check = (markdown: string) => {
+    expect(markdown).toContain('/api/assets/images/a.png');
+    expect(markdown).not.toContain('123.sig');
+    expect(markdown).toContain('https://elsewhere.test/?mt=8');
+  };
+
+  it('單頁', async () => {
+    check(await exportStoredPage('', 'history', 'a', undefined, fetchPage));
+  });
+
+  it('批次', async () => {
+    const { files, failures } = await runBatchExport(
+      [
+        { title: 'a', pageSlug: 'a' },
+        { title: 'b', pageSlug: 'b' },
+      ],
+      (slug) => exportStoredPage('', 'history', slug, undefined, fetchPage)
+    );
+    expect(failures).toEqual([]);
+    expect(files).toHaveLength(2);
+    files.forEach((file) => check(file.content));
+  });
+
+  it('讀到訪客視圖時不產出檔案', async () => {
+    const guest = async () =>
+      new Response(
+        JSON.stringify({ ok: true, viewer: 'guest', data: { content } })
+      );
+    await expect(
+      exportStoredPage('', 'history', 'a', undefined, guest)
+    ).rejects.toThrow('訪客視圖');
+  });
+});

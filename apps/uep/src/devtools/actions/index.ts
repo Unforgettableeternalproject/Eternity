@@ -32,6 +32,7 @@ import { registerAudioActions } from './audioActions';
 import { registerEchoesActions } from './echoesActions';
 import { registerFlagActions } from './flagActions';
 import { registerFogActions } from './fogActions';
+import { registerGuestPreviewActions } from './guestPreviewActions';
 import { registerIslandActions } from './islandActions';
 import { registerOnboardingActions } from './onboardingActions';
 import { registerProgressActions } from './progressActions';
@@ -48,4 +49,5 @@ export function registerAllActions(): void {
   registerProtectionActions();
   registerFlagActions();
   registerRhythmActions();
+  if (import.meta.env.DEV) registerGuestPreviewActions();
 }

@@ -21,6 +21,7 @@ import { getApiBase } from '../../lib/apiBase';
 
 import type { GateCondition } from '../../progress/gating';
 import type { ConceptsData } from './types';
+import { contentFetch } from '../../lib/contentFetch';
 
 const API_BASE = getApiBase();
 
@@ -59,7 +60,7 @@ const pageCache = new Map<string, Promise<ConceptsData | null>>();
 export function loadConceptsIndex(): Promise<ConceptsIndexEntry[]> {
   if (!indexCache) {
     indexCache = (async () => {
-      const res = await fetch(`${API_BASE}/api/concepts/entity-index`);
+      const res = await contentFetch(`${API_BASE}/api/concepts/entity-index`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as {
         ok: boolean;
@@ -87,7 +88,7 @@ export function loadConceptsPage(pageId: string): Promise<ConceptsData | null> {
   let cached = pageCache.get(pageId);
   if (!cached) {
     cached = (async () => {
-      const res = await fetch(`${API_BASE}/api/content/${pageId}`);
+      const res = await contentFetch(`${API_BASE}/api/content/${pageId}`);
       if (!res.ok) return null;
       const json = (await res.json()) as {
         ok: boolean;

@@ -14,6 +14,7 @@ import { renderIcon } from './IconLibrary';
 import { adminHref, navigateAdmin } from './editorHost';
 import BatchExportDialog from './BatchExportDialog';
 import { trackPublicRefs } from './publicRefs';
+import { adminRead } from '../../lib/adminPageRead';
 
 interface PageTreeNode {
   id: string;
@@ -105,7 +106,7 @@ export default function EditorPageTree({
 
   const fetchTree = useCallback(() => {
     setLoading(true);
-    fetch(`${apiBase}/api/content/${area}/tree`)
+    adminRead(`${apiBase}/api/content/${area}/tree`)
       .then((res) => {
         const ct = res.headers.get('content-type') || '';
         if (!ct.includes('application/json'))
@@ -354,7 +355,7 @@ export default function EditorPageTree({
         creating.parentId &&
         parentPageType !== 'page'
       ) {
-        const listRes = await fetch(
+        const listRes = await adminRead(
           `${apiBase}/api/content/${area}?include_deleted=true`
         );
         const list = await listRes.json();

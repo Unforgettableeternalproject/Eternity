@@ -20,6 +20,7 @@ import {
 } from '../../islands/echoes/echoPreview';
 import { getProgressManager, type MarkerPassedInfo } from '../../progress';
 import type { ProgressState } from '../../progress';
+import { contentFetch } from '../../lib/contentFetch';
 
 const FAST_SCROLL_PX_PER_SECOND = 1500;
 
@@ -134,7 +135,7 @@ export async function refreshEchoSpot(
   spot: EchoSpotData
 ): Promise<EchoSpotData> {
   try {
-    const res = await fetch(
+    const res = await contentFetch(
       `${apiBase}/api/echoes/song?id=${encodeURIComponent(spot.songId)}`
     );
     if (!res.ok) return spot;

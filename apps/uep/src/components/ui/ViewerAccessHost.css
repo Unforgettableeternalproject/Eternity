@@ -1,0 +1,95 @@
+.uep-login-gate {
+  position: fixed;
+  inset: 0;
+  z-index: 10001;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(4px);
+  animation: uep-login-gate-in 0.2s ease-out;
+}
+
+.uep-login-gate__panel {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 22rem;
+  max-height: 100%;
+  overflow-y: auto;
+  padding: 1.75rem 1.5rem 1.25rem;
+  text-align: center;
+  background: var(--bg-card, #fafaf7);
+  border: 1px solid var(--hairline-strong, rgba(0, 0, 0, 0.22));
+  border-top: 2px solid var(--uep-gold, #d5b618);
+  border-radius: 14px;
+  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.45);
+}
+
+.uep-login-gate__art {
+  display: block;
+  width: min(9rem, 45%);
+  height: auto;
+  margin: 0 auto 1rem;
+}
+
+.uep-login-gate__title {
+  margin: 0 0 0.5rem;
+  font-family: var(--font-display, 'Cormorant Garamond', Georgia, serif);
+  font-size: 1.25rem;
+  color: var(--ink-title, #16150f);
+}
+
+.uep-login-gate__desc {
+  margin: 0 0 1.25rem;
+  font-size: 0.875rem;
+  line-height: 1.65;
+  color: var(--ink-soft, #6b675c);
+}
+
+.uep-login-gate__actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.uep-login-gate__primary,
+.uep-login-gate__close {
+  box-sizing: border-box;
+  min-height: 2.75rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.uep-login-gate__primary {
+  background: var(--uep-gold, #d5b618);
+  border: 1px solid var(--uep-gold, #d5b618);
+  color: #16150f;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.uep-login-gate__close {
+  background: transparent;
+  border: 1px solid var(--hairline-strong, rgba(0, 0, 0, 0.22));
+  color: var(--ink-soft, #6b675c);
+}
+
+@keyframes uep-login-gate-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uep-login-gate {
+    animation: none;
+  }
+}

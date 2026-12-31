@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { beginRowDrag, getDialog } from './editorHelpers';
 import { renderIcon } from './IconLibrary';
 import { adminHref } from './editorHost';
+import { adminRead } from '../../lib/adminPageRead';
 
 /** 通用陣列搬移 */
 function moveItem<T>(arr: T[], from: number, to: number): T[] {
@@ -71,7 +72,7 @@ export default function ZoneTabsEditor({
   const fetchChildren = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/content/${area}/tree`);
+      const res = await adminRead(`${apiBase}/api/content/${area}/tree`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       if (!json.ok) return;

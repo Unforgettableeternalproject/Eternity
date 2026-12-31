@@ -20,6 +20,7 @@
 
 import { ISLAND_RELATED_EVENT, type IslandId } from './types';
 import type { IslandRelatedDetail, IslandRelatedItem } from './types';
+import { contentFetch } from '../lib/contentFetch';
 
 /** 島收合時的待處理提示（dock chip 亮框），與 clue 等待計數同模式 */
 export const UEP_RELATED_PENDING_EVENT = 'uep:island-related-pending';
@@ -70,7 +71,7 @@ export async function triggerStoryRelated(args: {
     description: string | null;
   }> = (async () => {
     try {
-      const res = await fetch(
+      const res = await contentFetch(
         `${apiBase}/api/interlink/keys/public?keyType=story&key=${encodeURIComponent(storyKey)}`,
         signal ? { signal } : undefined
       );
@@ -96,7 +97,7 @@ export async function triggerStoryRelated(args: {
 
   let anchors: InterlinkAnchorPayload[] = [];
   try {
-    const res = await fetch(
+    const res = await contentFetch(
       `${apiBase}/api/interlink/anchors?keyType=story&key=${encodeURIComponent(storyKey)}`,
       signal ? { signal } : undefined
     );

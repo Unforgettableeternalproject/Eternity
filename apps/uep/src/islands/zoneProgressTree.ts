@@ -12,6 +12,7 @@
 import { getApiBase } from '../lib/apiBase';
 import { buildProgressTreeAdapter } from '../progress';
 import type { AdapterTreeNode, ProgressTreeAdapter } from '../progress';
+import { contentFetch } from '../lib/contentFetch';
 
 const cache = new Map<string, Promise<ProgressTreeAdapter>>();
 
@@ -22,7 +23,7 @@ export function fetchZoneProgressTree(
   const cached = cache.get(zone);
   if (cached) return cached;
 
-  const promise = fetch(`${getApiBase()}/api/content/${zone}/tree`)
+  const promise = contentFetch(`${getApiBase()}/api/content/${zone}/tree`)
     .then((res) => {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       return res.json() as Promise<{ ok: boolean; data?: AdapterTreeNode[] }>;

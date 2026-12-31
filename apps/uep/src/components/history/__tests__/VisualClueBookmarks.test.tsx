@@ -6,6 +6,7 @@ import type { VisualClueEntry } from '../useVisualClues';
 
 vi.mock('../../../lib/apiBase', () => ({
   getApiBase: () => 'http://localhost:8788',
+  isTestMode: () => false,
 }));
 
 function clue(patch: Partial<VisualClueEntry> = {}): VisualClueEntry {

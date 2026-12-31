@@ -15,6 +15,8 @@
  */
 
 import { getReaderAuth } from '../auth';
+import { retryAudioOnExpiry } from '../lib/mediaRetry';
+import { mediaUrl, stripMediaToken } from '../lib/mediaUrl';
 import { PROGRESS_CHANGE_EVENT, getProgressManager } from '../progress';
 import type { ProgressChangeDetail } from '../progress';
 
@@ -116,16 +118,21 @@ function readPersisted(): AudioPersisted | null {
   }
 }
 
-function toPersisted(s: AudioState): AudioPersisted {
+/** 佇列項目的網址去掉短效 token 再落地 */
+function withoutToken(item: AudioQueueItem): AudioQueueItem {
+  return { ...item, url: stripMediaToken(item.url) };
+}
+
+export function toPersisted(s: AudioState): AudioPersisted {
   return {
     currentSongId: s.currentSongId,
-    currentUrl: s.currentUrl,
+    currentUrl: s.currentUrl && stripMediaToken(s.currentUrl),
     currentTitle: s.currentTitle,
     currentAccent: s.currentAccent,
     currentTime: s.currentTime,
     duration: s.duration,
-    playlist: s.playlist,
-    history: s.history,
+    playlist: s.playlist.map(withoutToken),
+    history: s.history.map(withoutToken),
     volume: s.volume,
     loop: s.loop,
     wasPlaying: s.isPlaying,
@@ -219,6 +226,11 @@ function ensureAudio(): HTMLAudioElement | null {
   audioEl.preload = 'metadata';
   audioEl.volume = state.volume;
   audioEl.addEventListener('ended', handleEnded);
+  retryAudioOnExpiry(audioEl, () => {
+    setState({ isPlaying: true });
+    cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(updateProgress);
+  });
   audioEl.addEventListener('loadedmetadata', () => {
     if (!audioEl) return;
     setState({ duration: audioEl.duration || 0 });
@@ -352,7 +364,7 @@ function loadSong(
       : null;
   pendingSeekTime = null;
 
-  audio.src = url;
+  audio.src = mediaUrl(url);
   audio.load();
   loadedSongId = songId;
 

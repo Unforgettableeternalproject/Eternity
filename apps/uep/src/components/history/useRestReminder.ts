@@ -36,6 +36,7 @@ import { useEffect, useRef } from 'react';
 
 import { getActiveTotalMs } from '../../lib/activityWatch';
 import { markTeatimeInvited } from '../../lib/teatime';
+import { isGuestView } from '../../lib/viewerState';
 import { getSetting, initUepSettings } from '../../lib/uepSettings';
 import { PROGRESS_CHANGE_EVENT, getProgressManager } from '../../progress';
 import type { ProgressChangeDetail } from '../../progress';
@@ -212,7 +213,7 @@ export function useRestReminder(): void {
       };
 
       const check = () => {
-        if (pendingRef.current) return;
+        if (pendingRef.current || isGuestView()) return;
         const now = Date.now();
         if (now < cooldownUntilRef.current) return;
 

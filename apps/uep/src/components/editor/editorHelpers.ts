@@ -12,6 +12,7 @@ import { uepDialog as dialogSingleton } from '../ui/UepDialog';
 import { uepToast as toastSingleton } from '../ui/UepToast';
 import { assetOrigin } from './editorHost';
 import { notePublicRefs } from './publicRefs';
+import { adminRead } from '../../lib/adminPageRead';
 // ── API Base ──────────────────────────────────────────────────
 
 /** 編輯器 API 請求的前綴：一律同源相對路徑 `/api/...`（非同源的宿主自行在 fetch 層轉送） */
@@ -38,7 +39,7 @@ export async function apiFetch<T>(
   opts?: RequestInit
 ): Promise<{ ok: boolean; data?: T; error?: string }> {
   try {
-    const res = await fetch(url, {
+    const res = await adminRead(url, {
       ...opts,
       headers: { 'Content-Type': 'application/json', ...(opts?.headers || {}) },
     });

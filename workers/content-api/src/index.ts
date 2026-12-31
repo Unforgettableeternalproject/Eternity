@@ -139,6 +139,7 @@ import {
 import {
   accessResponse,
   loginRequiredResponse,
+  readGuestRestriction,
   resolveAccess,
   type ViewerAccess,
 } from './viewer-access';
@@ -2826,6 +2827,17 @@ export default {
     // /public 是前台 DesignLayout 掛載時的匿名讀取，不可加 isAuthorized
     // （同 /api/interlink/keys/public 的地雷）。刻意不做 CDN 快取——
     // 調整開關要在下一次頁面載入就生效，前台已有 sessionStorage 一層。
+    // 前台據此決定要不要記住限制狀態並作廢訪客紀錄，所以三態分開回報、
+    // 不可快取：讀不到時內容端點仍視為開啟，但那只是保守假設。
+    if (path === '/api/viewer/restriction' && request.method === 'GET') {
+      const value = await readGuestRestriction(env.CONTENT_DB);
+      const restriction = value === null ? 'unknown' : value ? 'on' : 'off';
+      return jsonResponse({ ok: true, data: { restriction } }, 200, {
+        ...cors,
+        'Cache-Control': 'no-store',
+      });
+    }
+
     if (path === '/api/settings/public' && request.method === 'GET') {
       const settings = await listSettings(env.CONTENT_DB);
       return jsonResponse({ ok: true, data: { settings } }, 200, cors);

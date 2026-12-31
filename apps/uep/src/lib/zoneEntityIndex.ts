@@ -25,6 +25,7 @@
  */
 
 import { getApiBase } from './apiBase';
+import { contentFetch } from './contentFetch';
 
 const API_BASE = getApiBase();
 
@@ -57,7 +58,7 @@ export function loadZoneEntityIndex(
   let cached = cache[zone];
   if (!cached) {
     cached = (async () => {
-      const res = await fetch(`${API_BASE}/api/${zone}/entity-index`);
+      const res = await contentFetch(`${API_BASE}/api/${zone}/entity-index`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as {
         ok: boolean;

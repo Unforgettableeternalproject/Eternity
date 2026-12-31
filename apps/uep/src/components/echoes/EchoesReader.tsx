@@ -23,7 +23,12 @@ import ZoneBootArt from '../zone/ZoneBootArt';
 import { useZoneBootReady } from '../zone/useZoneBootReady';
 import { useZoneRouter, pushUrl, clearUrl } from '../zone/useZoneRouter';
 import { activateEntityKey } from '../../embed';
-import { isHidden, isLocked } from '../zone/contentVisibility';
+import {
+  getSpoilerLevel,
+  isHidden,
+  isLocked,
+  isLoginMask,
+} from '../zone/contentVisibility';
 import {
   AudioProvider,
   getAudioStore,
@@ -57,6 +62,11 @@ import { getCachedStoryTitle, loadStoryTitles } from '../../lib/storyKeyTitles';
 import { ensureContentAnchors } from '../../islands/storage/contentAnchors';
 import { useSubpageTitle } from '../../utils/useSubpageTitle';
 import { canonicalizePagePath } from '../../lib/pagePath';
+import { contentFetch } from '../../lib/contentFetch';
+import { useGuestView } from '../../lib/useGuestView';
+import { isGuestPresentation } from '../../lib/viewerState';
+import LoginMask from '../ui/LoginMask';
+import { assetUrl } from '../../lib/mediaUrl';
 
 // ──────────────────────────────────────────────────────────────────
 // 型別定義
@@ -123,6 +133,11 @@ function effectiveSongSpoiler(
   progress: ProgressState
 ): 0 | 1 | 2 | 3 {
   if (node.metadata?.category === 'story') return 0;
+  // 訪客沒有進度，回應也不帶 revisions：等級由 Worker 算好放在 spoilerLevel
+  if (isGuestPresentation()) {
+    const level = getSpoilerLevel(node);
+    return level === 1 || level === 2 || level === 3 ? level : 0;
+  }
   const revisions = node.metadata?.spoilerRevisions;
   return resolveSpoilerLevel(
     Array.isArray(revisions) ? (revisions as SongSpoilerRevision[]) : [],
@@ -407,12 +422,7 @@ function VinylDisc({
   color: string;
   coverImage?: string | null;
 }) {
-  const coverUrl = coverImage
-    ? `${API_BASE}/api/assets/${coverImage
-        .split('/')
-        .map((s) => encodeURIComponent(s))
-        .join('/')}`
-    : null;
+  const coverUrl = coverImage ? assetUrl(coverImage) : null;
 
   return (
     <div className="echoes-vinyl-wrap">
@@ -748,6 +758,7 @@ function collectSongs(
         songs.push(child);
     } else {
       if (
+        !isLoginMask(child) &&
         isLocked(
           child,
           progress,
@@ -775,6 +786,7 @@ function countSongs(
       if (isSongUnlockedInZone(child, progress, progressTree)) count++;
     } else {
       if (
+        !isLoginMask(child) &&
         isLocked(
           child,
           progress,
@@ -789,6 +801,12 @@ function countSongs(
   return count;
 }
 
+function hasDescendantIn(node: PageTreeNode, idPrefix: string): boolean {
+  return (node.children || []).some(
+    (child) => child.id.startsWith(idPrefix) || hasDescendantIn(child, idPrefix)
+  );
+}
+
 /** 從 tree 中找到指定 cluster 節點 */
 function findClusterNode(
   tree: PageTreeNode[],
@@ -800,6 +818,12 @@ function findClusterNode(
       const slugTail = cluster.slug.split('/').pop();
       if (slugTail === clusterId || cluster.slug === clusterId) return cluster;
     }
+    // 訪客的遮罩集群沒有 slug，改由底下公開子頁的 id 認出
+    const masked = (root.children || []).find(
+      (cluster) =>
+        isLoginMask(cluster) && hasDescendantIn(cluster, `echoes/${clusterId}/`)
+    );
+    if (masked) return masked;
   }
   return null;
 }
@@ -813,6 +837,9 @@ function findClusterForNode(
     for (const cluster of root.children || []) {
       if (cluster.id === nodeId || nodeId.startsWith(cluster.id + '/')) {
         return cluster.slug.split('/').pop() || cluster.slug;
+      }
+      if (isLoginMask(cluster) && hasDescendantIn(cluster, nodeId)) {
+        return nodeId.split('/')[1] ?? null;
       }
     }
   }
@@ -890,17 +917,14 @@ function countSongsInCluster(
 function buildAudioUrl(audioFile: string | null): string | null {
   if (!audioFile) return null;
   // 音檔存在 content-api 的 assets 端點；檔名可能含空白或特殊字元需要 encode
-  const encoded = audioFile
-    .split('/')
-    .map((seg) => encodeURIComponent(seg))
-    .join('/');
-  return `${API_BASE}/api/assets/${encoded}`;
+  return assetUrl(audioFile);
 }
 
 // ──────────────────────────────────────────────────────────────────
 // 主元件內層（必須是 AudioProvider 的子元件才能用 useAudio）
 // ──────────────────────────────────────────────────────────────────
 function EchoesReaderInner() {
+  const guest = useGuestView();
   const echoesZone = ZONES.find((z) => z.id === 'echoes') || ZONES[0];
 
   // === 進度狀態（S8：歌曲解鎖判定，未解鎖完全隱藏）===
@@ -1054,7 +1078,7 @@ function EchoesReaderInner() {
 
   // 載入首頁區塊資料；完成後交由 hook 計算最短顯示時間與安全超時
   useEffect(() => {
-    fetch(`${API_BASE}/api/content/echoes/homepage`)
+    contentFetch(`${API_BASE}/api/content/echoes/homepage`)
       .then((r) => (r.ok ? r.json() : null))
       .then((json: any) => {
         if (!json?.ok || !json.data?.content) return;
@@ -1115,7 +1139,7 @@ function EchoesReaderInner() {
     setTreeLoading(true);
     setTreeError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/content/echoes/tree`);
+      const res = await contentFetch(`${API_BASE}/api/content/echoes/tree`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as {
         ok: boolean;
@@ -1138,7 +1162,11 @@ function EchoesReaderInner() {
     // 換曲先清舊頁——快速導航時舊回應不得以 stale 內容頂著新 URL
     setCurrentSongPage(null);
     try {
-      const res = await fetch(`${API_BASE}/api/content/${id}`);
+      const res = await contentFetch(
+        `${API_BASE}/api/content/${id}`,
+        undefined,
+        { loginPrompt: true }
+      );
       if (seq !== songFetchSeq.current) return;
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as {
@@ -1206,6 +1234,7 @@ function EchoesReaderInner() {
     const targetNode = flatPages.find((p) => p.id === pageId);
     if (
       tree.length > 0 &&
+      !(isGuestPresentation() && !targetNode) &&
       !isContentNodeViewable(targetNode, progress, progressTree)
     ) {
       setContentLoading(false);
@@ -1217,7 +1246,11 @@ function EchoesReaderInner() {
     const seq = ++contentFetchSeq.current;
     setContentLoading(true);
     try {
-      const res = await fetch(`${API_BASE}/api/content/${pageId}`);
+      const res = await contentFetch(
+        `${API_BASE}/api/content/${pageId}`,
+        undefined,
+        { loginPrompt: true }
+      );
       if (seq !== contentFetchSeq.current) return; // 已導航到其他頁
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as {
@@ -1572,6 +1605,11 @@ function EchoesReaderInner() {
 
     // 從 tree 中取得實際的 subcategory 節點（hidden 完全隱藏）
     const clusterNode = findClusterNode(tree, cluster.id);
+    // 整個集群都不公開且底下沒有公開內容：只有遮罩可呈現
+    const clusterMasked =
+      guest &&
+      !clusterNode &&
+      tree.some((root) => (root.children || []).some(isLoginMask));
     const subcatNodes = (clusterNode?.children || []).filter(
       (n) => n.pageType !== 'song' && n.pageType !== 'page' && !isHidden(n)
     );
@@ -1580,7 +1618,7 @@ function EchoesReaderInner() {
       : 0;
     // tree 尚未載入時不判定，避免先閃一下「建設中」
     const clusterEmptyKind =
-      treeLoading || tree.length === 0
+      treeLoading || tree.length === 0 || clusterMasked
         ? null
         : resolveZoneEmptyState(
             (clusterNode?.children || []).filter(
@@ -1653,7 +1691,11 @@ function EchoesReaderInner() {
 
             {/* 子分類卡片列表 — 從 tree 讀取 */}
             <div className="echoes-subcat-list">
+              {clusterMasked && <LoginMask variant="row" />}
               {subcatNodes.map((subcatNode, i) => {
+                if (isLoginMask(subcatNode)) {
+                  return renderMaskedGroup(subcatNode);
+                }
                 const songCount = countSongs(
                   subcatNode,
                   progress,
@@ -1751,6 +1793,34 @@ function EchoesReaderInner() {
     );
   }
 
+  /**
+   * 不公開的分類本身是遮罩，但底下公開的歌仍要能點：遮罩列下方直接列出
+   */
+  function renderMaskedGroup(group: PageTreeNode) {
+    return (
+      <React.Fragment key={group.id}>
+        <LoginMask variant="row" />
+        {collectSongs(group, progress, progressTree).map((song) => (
+          <button
+            key={song.id}
+            type="button"
+            className="echoes-playlist-item"
+            onClick={() => void navigateToSong(song.id)}
+          >
+            <span className="echoes-playlist-info">
+              <span className="echoes-playlist-title">
+                {effectiveSongSpoiler(song, progress) <= 1
+                  ? song.title
+                  : '████████'}
+              </span>
+            </span>
+            <span className="echoes-subcat-arrow">→</span>
+          </button>
+        ))}
+      </React.Fragment>
+    );
+  }
+
   // ────────────────────────────────────────────────────────────────
   // Content 視圖（subcategory / cluster — 比照 History 的閱讀視圖）
   // ────────────────────────────────────────────────────────────────
@@ -1758,6 +1828,9 @@ function EchoesReaderInner() {
     // 渲染層守門（與 navigateToContent 的 deep link 守門同規則）：
     // song / hidden / tree-aware locked / 不存在的 node 一律 not-found，
     // progress 變化（如鎖回）時即時反應
+    if (guest && contentError === 'HTTP 403') {
+      return <LoginMask />;
+    }
     if (
       tree.length > 0 &&
       activeContentId &&
@@ -1809,7 +1882,7 @@ function EchoesReaderInner() {
       (c) =>
         c.pageType === 'song' &&
         !isHidden(c) &&
-        isSongUnlockedInZone(c, progress, progressTree)
+        (isLoginMask(c) || isSongUnlockedInZone(c, progress, progressTree))
     );
     // 空狀態：song 用歌曲解鎖判定，容器沿用 content 視圖守門
     const contentEmptyKind = contentNode
@@ -1867,6 +1940,7 @@ function EchoesReaderInner() {
             {childSubcats.length > 0 && (
               <div className="echoes-child-list">
                 {childSubcats.map((child) => {
+                  if (isLoginMask(child)) return renderMaskedGroup(child);
                   const childLocked = !isContentNodeViewable(
                     child,
                     progress,
@@ -1928,6 +2002,9 @@ function EchoesReaderInner() {
                   </span>
                 </div>
                 {directSongs.map((song, i) => {
+                  if (isLoginMask(song)) {
+                    return <LoginMask key={song.id} variant="row" />;
+                  }
                   const meta = song.metadata as Record<string, unknown>;
                   const sp = effectiveSongSpoiler(song, progress);
                   const subtitle = (meta?.subtitle as string) || '';
@@ -2069,6 +2146,9 @@ function EchoesReaderInner() {
         <ZoneStateDisplay kind="loading" message="正在讀取曲目..." large />
       );
     }
+    if (songError === 'HTTP 403' && guest) {
+      return <LoginMask />;
+    }
     if (songError) {
       return (
         <ZoneStateDisplay
@@ -2103,8 +2183,9 @@ function EchoesReaderInner() {
     const parentNode = flatPages.find((p) => {
       return (p.children || []).some((c) => c.id === currentSongPage.id);
     });
-    const spoiler =
-      songData.category === 'story'
+    const spoiler = guest
+      ? effectiveSongSpoiler(currentSongPage, progress)
+      : songData.category === 'story'
         ? 0
         : resolveSpoilerLevel(songData.spoilerRevisions, progress);
     const hasUnlocked = spoiler === 0 || isSongUnlocked(currentSongPage.id);

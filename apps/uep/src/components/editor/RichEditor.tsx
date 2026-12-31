@@ -87,7 +87,9 @@ import { UploadSpinner } from './UploadSpinner';
 import {
   isRedactedMetadata,
   REDACTED_STUB_ERROR,
+  readLatestMetadata,
   redactedSaveBlock,
+  adminRead,
 } from '../../lib/adminPageRead';
 import './StorageDialogueEditor.css';
 import './ChangelogEditorBody.css';
@@ -300,7 +302,7 @@ export default function RichEditor({
     const ctrl = new AbortController();
     let cancelled = false;
     void resolveInProgressContainer(parentId, async (id) => {
-      const res = await fetch(`${apiBase}/api/content/${id}`, {
+      const res = await adminRead(`${apiBase}/api/content/${id}`, {
         signal: ctrl.signal,
       });
       if (!res.ok) return null;
@@ -504,26 +506,10 @@ export default function RichEditor({
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
-  /**
-   * 讀伺服器上這一頁最新的 metadata；讀不到（新頁面、離線、壞回應）回 null。
-   * 只在存檔路徑上用，作為 PUT 整份 metadata 的底稿。
-   */
-  const fetchLatestMetadata = useCallback(async (): Promise<Record<
-    string,
-    any
-  > | null> => {
-    try {
-      const res = await fetch(`${apiBase}/api/content/${area}/${pageSlug}`);
-      if (!res.ok) return null;
-      const json = await res.json();
-      const meta = json?.data?.metadata;
-      return meta && typeof meta === 'object' && !Array.isArray(meta)
-        ? (meta as Record<string, any>)
-        : null;
-    } catch {
-      return null;
-    }
-  }, [apiBase, area, pageSlug]);
+  const fetchLatestMetadata = useCallback(
+    () => readLatestMetadata(`${apiBase}/api/content/${area}/${pageSlug}`),
+    [apiBase, area, pageSlug]
+  );
 
   // Save handler
   const handleSave = useCallback(async () => {
@@ -823,7 +809,7 @@ export default function RichEditor({
   useEffect(() => {
     if (!needsSubcatSelector) return;
     const clearingSlug = pageSlug.split('/')[0];
-    fetch(`${apiBase}/api/content/storage/${clearingSlug}`)
+    adminRead(`${apiBase}/api/content/storage/${clearingSlug}`)
       .then((r) => r.json())
       .then((json: any) => {
         if (json.ok && Array.isArray(json.data?.metadata?.subcategories)) {
@@ -1899,7 +1885,7 @@ export default function RichEditor({
     if (linkPageTree.length) return;
     setLinkPageTreeLoading(true);
     try {
-      const res = await fetch(`${apiBase}/api/content/${area}/tree`);
+      const res = await adminRead(`${apiBase}/api/content/${area}/tree`);
       const json = await res.json();
       if (json.ok) setLinkPageTree(json.data || []);
     } catch {
@@ -3491,7 +3477,7 @@ export default function RichEditor({
                         }}
                       >
                         <img
-                          src={`${apiBase}/api/assets/${item.key.split('/').map(encodeURIComponent).join('/')}`}
+                          src={`${assetOrigin()}/api/assets/${item.key.split('/').map(encodeURIComponent).join('/')}`}
                           alt=""
                           style={{
                             width: '100%',

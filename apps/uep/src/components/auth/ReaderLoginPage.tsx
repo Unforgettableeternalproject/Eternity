@@ -16,6 +16,7 @@ import {
   useReaderAuth,
   WITNESSED_PREFIX,
 } from '../../auth';
+import { useRestrictionOn } from '../../lib/useGuestView';
 import { WELCOME_PENDING_KEY } from '../ui/GlobalWelcomeHost';
 
 import './ReaderLoginPage.css';
@@ -371,6 +372,7 @@ function LoginFlow({
 export default function ReaderLoginPage({ returnUrl }: Props) {
   const session = useReaderAuth();
   const [mode, setMode] = useState<Mode>('choice');
+  const restrictionOn = useRestrictionOn();
   const safeReturn = sanitizeReturn(returnUrl);
 
   /* 已登入者：直接彈回來源頁——避免二次登入 */
@@ -508,7 +510,11 @@ export default function ReaderLoginPage({ returnUrl }: Props) {
 
         <div className="uep-login-foot">
           {mode === 'choice' && (
-            <p>不建立記錄也能自由遊歷——你的足跡會存於此地，只是不會跟你走。</p>
+            <p>
+              {restrictionOn
+                ? '不建立記錄也能瀏覽公開內容——但訪客不保存足跡，其餘內容需登入。'
+                : '不建立記錄也能自由遊歷——你的足跡會存於此地，只是不會跟你走。'}
+            </p>
           )}
         </div>
       </div>

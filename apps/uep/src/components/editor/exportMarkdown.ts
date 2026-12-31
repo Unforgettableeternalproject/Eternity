@@ -3,6 +3,7 @@
  */
 
 import { htmlToMarkdown } from './editorHelpers';
+import { stripMediaToken } from '../../lib/mediaUrl';
 
 export interface MarkdownExportInput {
   /** 編輯器正規化後的 HTML */
@@ -20,6 +21,8 @@ export interface MarkdownExportInput {
 export function buildExportFilename(slug: string): string {
   return `${(slug || 'page').replace(/\//g, '_')}.md`;
 }
+
+const ASSET_URL_RE = /\/api\/assets\/[^\s"')<>]+/g;
 
 export function buildMarkdownExport({
   html,
@@ -48,7 +51,10 @@ export function buildMarkdownExport({
 
   return {
     filename: buildExportFilename(slug),
-    content: frontmatter + htmlToMarkdown(html),
+    // 匯出檔不帶任何人的 media token
+    content:
+      frontmatter +
+      htmlToMarkdown(html).replace(ASSET_URL_RE, (url) => stripMediaToken(url)),
   };
 }
 

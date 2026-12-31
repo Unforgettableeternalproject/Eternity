@@ -23,6 +23,7 @@ import {
 import type { ProgressState, ProgressTreeAdapter } from '../../progress';
 import { getApiBase } from '../../lib/apiBase';
 import { navigateToZonePage } from '../zoneNavigation';
+import { contentFetch } from '../../lib/contentFetch';
 
 /** content API tree 節點（HistoryReader 的 PageTreeNode 同形） */
 export interface HistoryTreeNode {
@@ -440,7 +441,7 @@ export function fetchHistoryCountSignalIds(): Promise<Set<string>> {
 export function fetchHistoryTree(): Promise<HistoryTreeNode[]> {
   if (!treeCache) {
     treeCache = (async () => {
-      const res = await fetch(`${API_BASE}/api/content/history/tree`);
+      const res = await contentFetch(`${API_BASE}/api/content/history/tree`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as {
         ok: boolean;
