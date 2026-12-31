@@ -1,7 +1,7 @@
 /**
  * 改名頁面的「舊 page id → 新 page id」對照
  *
- * 伺服器端資料由 D1 migration 0032、0033（history 章節 slug 改名）改寫，
+ * 伺服器端資料由 D1 migration 0032、0033、0034（history 章節 slug 改名）改寫，
  * 這裡補伺服器改不到的部分：匿名讀者的本機進度、舊網址與本機釘選。
  * 兩邊的對照必須一致。
  */
@@ -31,6 +31,7 @@ const SLUG_ALIASES: ReadonlyArray<readonly [string, string]> = [
     `${CHAPTER}/arc.01/01-12-%E7%9B%A1%E9%A0%AD%E7%9A%84%E5%85%89`,
     `${CHAPTER}/arc.01/sect.12`,
   ],
+  [`${CHAPTER}/arc.03/03-01-%E9%99%B7%E9%98%B1`, `${CHAPTER}/arc.03/sect.01`],
 ];
 
 const BY_OLD_SLUG = new Map(SLUG_ALIASES);
