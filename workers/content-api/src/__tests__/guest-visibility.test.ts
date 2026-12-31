@@ -4,7 +4,7 @@ import { env } from 'cloudflare:workers';
 import { beforeEach, describe, expect, it } from 'vitest';
 
 import worker from '../index';
-import migrationSql from '../../migrations/0034_guest_visibility.sql?raw';
+import migrationSql from '../../migrations/0035_guest_visibility.sql?raw';
 import type { Env } from '../types';
 
 /**
@@ -63,7 +63,7 @@ beforeEach(async () => {
   await db().prepare('DELETE FROM public_asset_refs').run();
 });
 
-describe('migration 0034', () => {
+describe('migration 0035', () => {
   it('套用前就存在的頁面維持非公開，重複套用不出錯', async () => {
     await db().batch([
       db().prepare('DROP TABLE public_asset_refs'),
