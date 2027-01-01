@@ -1049,8 +1049,9 @@ describe('傳輸矩陣', () => {
       expect(page.status).toBe(403);
       expect(page.json.error).toBe('login_required');
       expect(sealed.status).toBe(403);
-      expect(tree.json.data.map((n: any) => n.title)).toEqual(['', '']);
-      expect(list.json.data.map((n: any) => n.title)).toEqual(['', '']);
+      // 兩個非公開條目同層同類型，訪客只拿到一個遮罩
+      expect(tree.json.data.map((n: any) => n.title)).toEqual(['']);
+      expect(list.json.data.map((n: any) => n.title)).toEqual(['']);
       return;
     }
     expect(page.status).toBe(200);
@@ -1192,20 +1193,20 @@ describe('限制關閉', () => {
   });
 });
 
+/** 樹攤成字串：公開節點用 slug，遮罩用 `?` */
+const shape = (nodes: any[]): string =>
+  nodes
+    .map((n) => {
+      const name = n.title === '' ? '?' : n.slug;
+      return n.children.length ? `${name}(${shape(n.children)})` : name;
+    })
+    .join(' ');
+
 describe('History 裁剪', () => {
   beforeEach(async () => {
     await reset();
     await setRestriction(true);
   });
-
-  /** 樹攤成字串：公開節點用 slug，遮罩用 `?` */
-  const shape = (nodes: any[]): string =>
-    nodes
-      .map((n) => {
-        const name = n.title === '' ? '?' : n.slug;
-        return n.children.length ? `${name}(${shape(n.children)})` : name;
-      })
-      .join(' ');
 
   const tree = async () =>
     shape((await call('/api/content/history/tree')).json.data);
@@ -1336,9 +1337,21 @@ describe('History 裁剪', () => {
     const page = await call('/api/content/history/o1');
     expect(page.json.data.parentId).toBeNull();
   });
+});
 
-  it('其他區域不裁剪', async () => {
-    for (const [index, flag] of [...'oxxxo'].entries()) {
+describe('其他區域的遮罩合併', () => {
+  beforeEach(async () => {
+    await reset();
+    await setRestriction(true);
+  });
+
+  const tree = async () =>
+    (await call('/api/content/echoes/tree')).json.data as any[];
+  const list = async () =>
+    (await call('/api/content/echoes')).json.data as any[];
+
+  async function clusters(pattern: string) {
+    for (const [index, flag] of [...pattern].entries()) {
       await seed({
         id: `echoes/e${index}`,
         sort: index,
@@ -1346,8 +1359,104 @@ describe('History 裁剪', () => {
         isPublic: flag === 'o',
       });
     }
-    const res = await call('/api/content/echoes/tree');
-    expect(shape(res.json.data)).toBe('e0 ? ? ? e4');
+  }
+
+  it.each([
+    ['oxxxo', 'e0 ? e4'],
+    ['xxo', '? e2'],
+    ['oxoxx', 'e0 ? e2'],
+    ['xxx', '?'],
+  ])('同類型的不可達節點同層只留第一個：%s', async (pattern, expected) => {
+    await clusters(pattern);
+    expect(shape(await tree())).toBe(expected);
+    expect(await list()).toHaveLength(expected.split(' ').length);
+  });
+
+  it('不同類型的不可達節點各留一個，位置不變', async () => {
+    await seed({ id: 'echoes/c', type: 'cluster', isPublic: true });
+    const children = [
+      ['subcategory', false],
+      ['song', false],
+      ['subcategory', false],
+      ['song', true],
+      ['song', false],
+    ] as const;
+    for (const [index, [type, isPublic]] of children.entries()) {
+      await seed({
+        id: `echoes/c/n${index}`,
+        parent: 'echoes/c',
+        type,
+        sort: index,
+        isPublic,
+      });
+    }
+    const [root] = await tree();
+    expect(shape(root.children)).toBe('? ? c/n3');
+    expect(root.children.map((n: any) => n.pageType)).toEqual([
+      'subcategory',
+      'song',
+      'song',
+    ]);
+  });
+
+  it('有公開後代的非公開容器照常保留，且不佔遮罩名額', async () => {
+    const containers = [
+      ['b', true],
+      ['a', false],
+      ['c', false],
+      ['d', true],
+    ] as const;
+    for (const [index, [name, hasPublic]] of containers.entries()) {
+      await seed({ id: `echoes/${name}`, type: 'cluster', sort: index });
+      if (!hasPublic) continue;
+      await seed({
+        id: `echoes/${name}/pub`,
+        parent: `echoes/${name}`,
+        type: 'subcategory',
+        isPublic: true,
+      });
+      for (const sort of [1, 2]) {
+        await seed({
+          id: `echoes/${name}/x${sort}`,
+          parent: `echoes/${name}`,
+          type: 'subcategory',
+          sort,
+        });
+      }
+    }
+    expect(shape(await tree())).toBe('?(b/pub ?) ? ?(d/pub ?)');
+    expect(await list()).toHaveLength(7);
+  });
+
+  it('不可達節點不帶子節點', async () => {
+    await seed({ id: 'echoes/a', type: 'cluster' });
+    await seed({
+      id: 'echoes/a/sub',
+      parent: 'echoes/a',
+      type: 'subcategory',
+    });
+    await seed({
+      id: 'echoes/a/sub/song',
+      parent: 'echoes/a/sub',
+      type: 'song',
+    });
+    const nodes = await tree();
+    expect(nodes).toHaveLength(1);
+    expect(nodes[0].children).toEqual([]);
+    expect(await list()).toHaveLength(1);
+  });
+
+  it('樹、清單與單頁的節點和序號一致', async () => {
+    await seed({ id: 'echoes/a', type: 'cluster', sort: 0, isPublic: true });
+    await seed({ id: 'echoes/b', type: 'cluster', sort: 4 });
+    await seed({ id: 'echoes/c', type: 'cluster', sort: 5 });
+    await seed({ id: 'echoes/d', type: 'cluster', sort: 9, isPublic: true });
+    const brief = (nodes: any[]) => nodes.map((n) => [n.id, n.sortOrder]);
+    const nodes = await tree();
+    expect(nodes.map((n) => n.sortOrder)).toEqual([0, 1, 2]);
+    expect(brief(await list())).toEqual(brief(nodes));
+    const page = (await call('/api/content/echoes/d')).json.data;
+    expect(page.sortOrder).toBe(2);
   });
 });
 

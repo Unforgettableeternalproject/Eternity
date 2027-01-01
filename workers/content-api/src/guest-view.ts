@@ -605,12 +605,23 @@ function visibleChain(nodes: SourceNode[]): SourceNode[] {
   });
 }
 
-function projectAll(nodes: SourceNode[]): ProjectedNode[] {
-  return present(nodes).map((source) => ({
-    source,
-    order: 0,
-    children: projectAll(source.children),
-  }));
+/**
+ * History 以外區域的裁剪：可達節點全部保留；不可達節點在同一層每種類型只
+ * 保留第一個不帶子節點的遮罩存根。前台依類型把同層節點切成不同清單，因此
+ * 不跨類型合併。
+ */
+function projectCollapsed(nodes: SourceNode[]): ProjectedNode[] {
+  const stubbedTypes = new Set<string>();
+  return present(nodes).flatMap((source) => {
+    if (isReachable(source)) {
+      return [
+        { source, order: 0, children: projectCollapsed(source.children) },
+      ];
+    }
+    if (stubbedTypes.has(source.row.page_type)) return [];
+    stubbedTypes.add(source.row.page_type);
+    return [{ source, order: 0, children: [] }];
+  });
 }
 
 /**
@@ -696,7 +707,7 @@ function projectArea(
 ): ProjectedNode[] {
   const forest = buildSourceForest(rows, gates);
   return numberLevels(
-    area === 'history' ? projectTrimmed(forest) : projectAll(forest)
+    area === 'history' ? projectTrimmed(forest) : projectCollapsed(forest)
   );
 }
 
