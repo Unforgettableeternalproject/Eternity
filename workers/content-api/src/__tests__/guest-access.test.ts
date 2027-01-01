@@ -2596,6 +2596,70 @@ describe('放行紀錄的可信範圍', () => {
     expect(await asset()).toBe(403);
   });
 
+  it('pages 改名保留、另建新表時判定為不完整', async () => {
+    await exec('ALTER TABLE pages RENAME TO pages_old');
+    try {
+      await exec('CREATE TABLE pages AS SELECT * FROM pages_old WHERE 0');
+      const current = await checkRevocation(db());
+      expect(current.ready).toBe(false);
+      expect(current.missing).toEqual(
+        REVOCATION_TRIGGERS.filter((name) => name.startsWith('pages_'))
+      );
+    } finally {
+      await exec('DROP TABLE IF EXISTS pages');
+      await exec('ALTER TABLE pages_old RENAME TO pages');
+    }
+    const restored = await checkRevocation(db());
+    expect(restored.ready).toBe(true);
+    expect(restored.trusted).toBe(true);
+  });
+
+  it('完整重建跑到完成前持續回報需要重建', async () => {
+    expect((await status()).needsRebuild).toBe(false);
+    expect((await enable(false)).status).toBe(200);
+    expect((await enable(true)).status).toBe(200);
+    const first = await call(BACKFILL, {
+      method: 'POST',
+      token: await admin(),
+      body: { limit: 1 },
+    });
+    expect(first.json.data.done).toBe(false);
+    expect(await refCount()).toBeGreaterThan(0);
+    expect((await status()).needsRebuild).toBe(true);
+
+    // 中斷後由只補缺的一輪接手，跑完同樣算數
+    expect((await backfill(true)).json.data.done).toBe(true);
+    expect((await status()).needsRebuild).toBe(false);
+  });
+
+  it('只重建單一區不算完成', async () => {
+    expect((await enable(false)).status).toBe(200);
+    expect((await enable(true)).status).toBe(200);
+    await call(BACKFILL, {
+      method: 'POST',
+      token: await admin(),
+      body: { limit: 25, area: 'history' },
+    });
+    expect((await status()).needsRebuild).toBe(true);
+  });
+
+  it('重建途中清單被重新起算，舊的一輪不得宣告完成', async () => {
+    const first = await call(BACKFILL, {
+      method: 'POST',
+      token: await admin(),
+      body: { limit: 1 },
+    });
+    expect((await enable(false)).status).toBe(200);
+    expect((await enable(true)).status).toBe(200);
+    const second = await call(BACKFILL, {
+      method: 'POST',
+      token: await admin(),
+      body: { limit: 25, cursor: first.json.data.cursor },
+    });
+    expect(second.json.data).toMatchObject({ done: false, restarted: true });
+    expect((await status()).needsRebuild).toBe(true);
+  });
+
   it('起算表不存在視為機制不完整', async () => {
     const row = await db()
       .prepare("SELECT sql FROM sqlite_master WHERE name='public_refs_epoch'")

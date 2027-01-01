@@ -299,7 +299,9 @@ async function readRestrictionSetting(env: Env): Promise<boolean> {
  */
 async function revocationFields(env: Env) {
   try {
-    const { ready, missing, trusted } = await checkRevocation(env.CONTENT_DB);
+    const { ready, missing, trusted, complete } = await checkRevocation(
+      env.CONTENT_DB
+    );
     const ref = ready
       ? await env.CONTENT_DB.prepare(
           'SELECT 1 AS ok FROM public_asset_refs LIMIT 1'
@@ -307,7 +309,7 @@ async function revocationFields(env: Env) {
       : null;
     return {
       revocation: { ready, missing },
-      needsRebuild: ready && (!trusted || !ref),
+      needsRebuild: ready && (!trusted || !complete || !ref),
     };
   } catch (error) {
     console.error('檢查公開檔案收回機制失敗：', error);

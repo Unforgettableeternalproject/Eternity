@@ -251,6 +251,17 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 | 前端 | Cloudflare Pages dashboard 將前一次 deployment 設為 production |
 | D1 migration | **無自動回復**——這是 7-1 要求向後相容的理由。真的要退，只能手寫反向 SQL |
 
+#### 7-6 訪客限制
+
+首次上線順序：套用 migration → 部署 Worker → Pages（merge 到 main）→ 後台標好公開名單 → 啟用（會自動完整重建公開檔案清單，完成前訪客拿不到圖片與音檔）。
+
+之後的注意事項（清單不可信時，限制啟用中的訪客圖片與音檔一律 403）：
+
+- 重建 `pages` 或 `site_homepage` 表的 migration，必須一併重建六個觸發器（`0036_public_refs_invalidation.sql`）與其後的 `public_refs_epoch`；套用後若限制已啟用，到後台「公開設定」完整重建清單。
+- `pages` 新增會影響訪客可見性的欄位時，另開 migration 重建 `pages_public_refs_update`（`UPDATE OF` 清單與 `WHEN` 條件都要加），再重建 `public_refs_epoch`。直接改已套用的 0036 不會生效。
+- 資料庫任何形式的還原、匯出再匯入之後，跑修復腳本並完整重建清單。
+- 修復腳本：`pnpm act db:repair-public-refs:local`／`:test`／`:remote`。
+
 ### 階段 8：合併到 main
 
 Worker 與 D1 就緒、smoke 通過後：

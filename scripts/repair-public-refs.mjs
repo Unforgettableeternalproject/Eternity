@@ -40,13 +40,35 @@ export const TARGETS = {
   remote: { label: '正式', database: 'eternity-content', flags: ['--remote'] },
 };
 
-// 起算表要排在所有 trigger 之後，先移除才會由 migration 在最後重新建立
-const BEFORE_SQL =
-  'DELETE FROM public_asset_refs; DROP TABLE IF EXISTS public_refs_epoch;';
+export const TRIGGERS = [
+  'pages_public_refs_insert',
+  'pages_public_refs_update',
+  'pages_public_refs_delete',
+  'homepage_public_refs_insert',
+  'homepage_public_refs_update',
+  'homepage_public_refs_delete',
+];
+
+// migration 用 IF NOT EXISTS：同名但掛錯表或內容不對的 trigger 要先移除才會
+// 重建。起算表要排在所有 trigger 之後，同樣先移除
+const BEFORE_SQL = [
+  'DELETE FROM public_asset_refs',
+  'DROP TABLE IF EXISTS public_refs_epoch',
+  ...TRIGGERS.map((name) => `DROP TRIGGER IF EXISTS ${name}`),
+]
+  .map((statement) => `${statement};`)
+  .join(' ');
 const AFTER_SQL = 'DELETE FROM public_asset_refs;';
 
-/** 剛好指定一個目標，否則回 null */
+/** 剛好指定一個目標且沒有不認得的參數，否則回 null */
 export function parseTarget(args) {
+  // `--` 是套件管理器可能原樣傳進來的分隔符
+  const known = [
+    '--',
+    '--dry-run',
+    ...Object.keys(TARGETS).map((k) => `--${k}`),
+  ];
+  if (args.some((arg) => !known.includes(arg))) return null;
   const keys = Object.keys(TARGETS).filter((key) => args.includes(`--${key}`));
   return keys.length === 1 ? keys[0] : null;
 }

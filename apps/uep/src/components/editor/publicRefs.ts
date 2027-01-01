@@ -116,6 +116,12 @@ function updatePending(base: string, change: (entry: Pending) => void): void {
 /** 重建途中切換了環境：停下來，待辦留給原本的環境 */
 class TargetChangedError extends Error {}
 
+/** 使用者取消了這一輪 */
+class CancelledError extends Error {}
+
+/** 每次取消遞增；開始後值變了的那一輪要停下 */
+let cancellations = 0;
+
 class BackfillError extends Error {
   constructor(
     message: string,
@@ -133,10 +139,15 @@ interface BatchResult {
 }
 
 async function runBatches({ base, full }: Round): Promise<void> {
+  const mine = cancellations;
+  const checkCancelled = () => {
+    if (cancellations !== mine) throw new CancelledError();
+  };
   let cursor: string | null = null;
   let retries = 0;
   let processed = 0;
   for (let i = 0; i < MAX_BATCHES; i++) {
+    checkCancelled();
     // proxy 依當下的 cookie 決定目標，每一批送出前都要確認沒有換
     if (getApiBase() !== base) throw new TargetChangedError();
     const res: Response = await fetch(ENDPOINT, {
@@ -149,6 +160,8 @@ async function runBatches({ base, full }: Round): Promise<void> {
       data?: BatchResult;
       error?: string;
     } | null;
+    // 取消時還在路上的那一批，結果不再採用
+    checkCancelled();
     if (!res.ok || !body?.ok || !body.data) {
       throw new BackfillError(body?.error || `HTTP ${res.status}`, res.status);
     }
@@ -179,12 +192,17 @@ async function drain(first: Round, manual: boolean): Promise<boolean> {
     const round: Round = next;
     queued = null;
     const startedAt = Date.now();
+    const mine = cancellations;
     set({ phase: 'running', full: round.full, processed: 0, error: null });
     try {
       await runBatches(round);
       completed = true;
     } catch (error) {
-      if (error instanceof TargetChangedError) {
+      if (
+        error instanceof TargetChangedError ||
+        error instanceof CancelledError ||
+        cancellations !== mine
+      ) {
         completed = false;
         set({ phase: 'idle' });
         next = queued;
@@ -270,6 +288,18 @@ function armRecheck(base: string, delayMs: number): void {
       void requestPublicRefsRebuild({ manual: true });
     }
   }, delayMs);
+}
+
+/** 停掉進行中與排隊的重建，並清掉目前環境的待辦與排定的補跑 */
+export function cancelPublicRefsRebuild(): void {
+  cancellations += 1;
+  queued = null;
+  clearRecheckTimer();
+  updatePending(getApiBase(), (entry) => {
+    delete entry.run;
+    delete entry.recheckAt;
+  });
+  set({ phase: 'idle', processed: 0, error: null });
 }
 
 /** 取消目前環境排定的補跑 */

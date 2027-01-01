@@ -48,12 +48,23 @@ export interface RevocationStatus {
  */
 const EPOCH_TABLE = 'public_refs_epoch';
 const WATCHED = [...REVOCATION_TRIGGERS, 'public_refs_state'];
+
+/** 同名物件掛在別的表上（例如表改名保留後另建新表）等同不存在 */
+function isExpected(row: { name: string; type: string; tbl_name: string }) {
+  if (row.name === 'public_refs_state' || row.name === EPOCH_TABLE) {
+    return row.type === 'table';
+  }
+  const table = row.name.startsWith('pages_') ? 'pages' : 'site_homepage';
+  return row.type === 'trigger' && row.tbl_name === table;
+}
 /** `missing` 裡表示起算表存在、但排在某個受監看物件之前 */
 const EPOCH_OUTDATED = `${EPOCH_TABLE} 需重建`;
 
 export interface Revocation extends RevocationStatus {
   /** 清單裡的紀錄是否全部寫於 trigger 連續存在的期間 */
   trusted: boolean;
+  /** 起算後是否已有一次涵蓋全站的重建跑到完成 */
+  complete: boolean;
   fingerprint: string;
 }
 
@@ -73,13 +84,18 @@ async function firstOrNull<T>(db: D1Database, sql: string): Promise<T | null> {
 async function inspectRevocation(db: D1Database): Promise<Revocation> {
   const { results } = await db
     .prepare(
-      `SELECT rowid AS position, name FROM sqlite_master
+      `SELECT rowid AS position, name, type, tbl_name FROM sqlite_master
        WHERE name IN (${marks([...WATCHED, EPOCH_TABLE])})`
     )
     .bind(...WATCHED, EPOCH_TABLE)
-    .all<{ position: number; name: string }>();
+    .all<{
+      position: number;
+      name: string;
+      type: string;
+      tbl_name: string;
+    }>();
   const positions = new Map(
-    (results || []).map((row) => [row.name, row.position])
+    (results || []).filter(isExpected).map((row) => [row.name, row.position])
   );
   const missing: string[] = REVOCATION_TRIGGERS.filter(
     (name) => !positions.has(name)
@@ -99,15 +115,16 @@ async function inspectRevocation(db: D1Database): Promise<Revocation> {
     (name) => `${name}:${positions.get(name)}`
   ).join(',');
   const stored = ready
-    ? await firstOrNull<{ fingerprint: string }>(
+    ? await firstOrNull<{ fingerprint: string; complete: number }>(
         db,
-        `SELECT fingerprint FROM ${EPOCH_TABLE} WHERE id = 1`
+        `SELECT fingerprint, complete FROM ${EPOCH_TABLE} WHERE id = 1`
       )
     : null;
   return {
     ready,
     missing,
     trusted: stored?.fingerprint === fingerprint,
+    complete: stored?.complete === 1,
     fingerprint,
   };
 }
@@ -135,6 +152,10 @@ export function trustResetStatements(
 ): D1PreparedStatement[] {
   return [
     db.prepare('DELETE FROM public_asset_refs'),
+    // 進行中的重建要看得出清單被清過，否則會把只剩後半的清單當成跑完
+    db.prepare(
+      'UPDATE public_refs_state SET generation = generation + 1 WHERE id = 1'
+    ),
     db.prepare(`DELETE FROM ${EPOCH_TABLE}`),
     db
       .prepare(`INSERT INTO ${EPOCH_TABLE} (id, fingerprint) VALUES (1, ?)`)
@@ -524,7 +545,18 @@ export async function backfillPublicRefs(
     return { ...result, cursor, done: false };
   }
   const current = await generation(db);
-  if (current === started) return { ...result, cursor: null, done: true };
+  if (current === started) {
+    if (!area) {
+      await db
+        .prepare(
+          `UPDATE ${EPOCH_TABLE} SET complete = 1 WHERE id = 1
+           AND (SELECT generation FROM public_refs_state WHERE id = 1) = ?`
+        )
+        .bind(started)
+        .run();
+    }
+    return { ...result, cursor: null, done: true };
+  }
   return {
     ...result,
     cursor: encode(current, true, ''),

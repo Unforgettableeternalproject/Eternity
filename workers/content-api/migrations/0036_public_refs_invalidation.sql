@@ -151,5 +151,7 @@ END;
 -- pages 表），要一併 DROP 並重新建立本表。
 CREATE TABLE IF NOT EXISTS public_refs_epoch (
   id INTEGER PRIMARY KEY CHECK (id = 1),
-  fingerprint TEXT NOT NULL
+  fingerprint TEXT NOT NULL,
+  -- 起算後是否已有一次涵蓋全站的重建跑到完成
+  complete INTEGER NOT NULL DEFAULT 0
 );

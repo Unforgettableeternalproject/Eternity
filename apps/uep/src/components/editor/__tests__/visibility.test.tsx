@@ -334,11 +334,51 @@ describe('啟用開關', () => {
     resetPublicRefs();
   });
 
+  it('重建進行中仍可停用，且停掉重建', async () => {
+    let enabled = true;
+    let batches = 0;
+    let release: (value: Response) => void = () => {};
+    const reply = (data: unknown) =>
+      new Response(JSON.stringify({ ok: true, data }));
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string, init?: RequestInit) => {
+        if (url.includes('backfill')) {
+          batches += 1;
+          return new Promise<Response>((resolve) => (release = resolve));
+        }
+        if (init?.method === 'PUT') enabled = false;
+        return Promise.resolve(
+          reply(
+            url.includes('guest-restriction')
+              ? { enabled, revocation: READY }
+              : { pages: [], publicUnderPrivate: [] }
+          )
+        );
+      })
+    );
+    render(<RestrictionPanel />);
+    const disable = await screen.findByRole('button', {
+      name: '停用訪客限制',
+    });
+    fireEvent.click(screen.getByRole('button', { name: '重建公開檔案清單' }));
+    await screen.findByText(/重建中/);
+    expect(disable).toBeEnabled();
+
+    fireEvent.click(disable);
+    await screen.findByText('未啟用');
+    release(reply({ processed: 2, cursor: 'c1', done: false }));
+    await waitFor(() => expect(screen.queryByText(/重建中/)).toBeNull());
+    expect(batches).toBe(1);
+    expect(localStorage.getItem('uep-public-refs-pending')).toBeNull();
+    resetPublicRefs();
+  });
+
   it('已啟用而清單需要重建時提示', async () => {
     stubSwitch({ enabled: true, revocation: READY, needsRebuild: true });
     render(<RestrictionPanel />);
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      '公開檔案清單需要完整重建'
+      '公開檔案清單尚未完整重建完成'
     );
   });
 

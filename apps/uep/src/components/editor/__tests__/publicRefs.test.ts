@@ -4,6 +4,7 @@ import {
   getPublicRefsState,
   notePublicRefs,
   requestPublicRefsRebuild,
+  cancelPublicRefsRebuild,
   resetPublicRefs,
   resumePublicRefs,
   retryPublicRefs,
@@ -179,12 +180,15 @@ describe('待辦的範圍與環境', () => {
   it('排隊中的完整重建在前一輪結束時仍有紀錄', async () => {
     const saved: (string | null)[] = [];
     fetchMock.mockImplementation(async () => {
+      // 讓出一次：真實的 fetch 回應不會在送出當下同步回頭呼叫
+      await Promise.resolve();
       if (saved.length === 0) void requestPublicRefsRebuild({ full: true });
       saved.push(localStorage.getItem('uep-public-refs-pending'));
       return done();
     });
     await requestPublicRefsRebuild();
     expect(saved[1]).toContain('"full":true');
+    expect(bodies()).toEqual([{ onlyMissing: true }, { onlyMissing: false }]);
   });
 
   it('沒跑到的重新檢查，下次開頁時補上', async () => {
@@ -214,5 +218,28 @@ describe('待辦的範圍與環境', () => {
     expect(getPublicRefsState().recheckPending).toBe(true);
     await vi.advanceTimersByTimeAsync(61_000);
     expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('取消重建', () => {
+  it('停在目前這批之後，不留待辦，之後仍可再重建', async () => {
+    let release: (value: Response) => void = () => {};
+    fetchMock.mockImplementationOnce(
+      () => new Promise<Response>((resolve) => (release = resolve))
+    );
+    const running = requestPublicRefsRebuild({ full: true });
+    void requestPublicRefsRebuild({ full: true });
+
+    cancelPublicRefsRebuild();
+    expect(getPublicRefsState().phase).toBe('idle');
+    release(reply({ processed: 5, cursor: 'c1', done: false }));
+
+    expect(await running).toBe(false);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('uep-public-refs-pending')).toBeNull();
+    expect(getPublicRefsState().lastFullAt).toBeNull();
+
+    fetchMock.mockResolvedValue(done());
+    expect(await requestPublicRefsRebuild({ full: true })).toBe(true);
   });
 });

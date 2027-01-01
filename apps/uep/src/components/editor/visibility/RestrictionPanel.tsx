@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
 import { apiFetch, getDialog, getToast } from '../editorHelpers';
 import {
-  cancelPublicRefsRecheck,
+  cancelPublicRefsRebuild,
   getPublicRefsState,
   requestPublicRefsRebuild,
   schedulePublicRefsRecheck,
@@ -133,7 +133,7 @@ export default function RestrictionPanel() {
       getToast().error(`切換失敗：${res.error || '未知錯誤'}`);
       // 回覆失敗不代表沒寫入，以伺服器的現況為準
       const now = await refreshStatus();
-      if (now && !now.enabled) cancelPublicRefsRecheck();
+      if (now && !now.enabled) cancelPublicRefsRebuild();
       return;
     }
     setStatus(res.data);
@@ -142,7 +142,7 @@ export default function RestrictionPanel() {
       void requestPublicRefsRebuild({ full: true, manual: true });
       schedulePublicRefsRecheck(RECHECK_DELAY_MS);
     } else {
-      cancelPublicRefsRecheck();
+      cancelPublicRefsRebuild();
     }
   };
 
@@ -169,7 +169,7 @@ export default function RestrictionPanel() {
         )}
         {enabled && status?.needsRebuild && !rebuilding && (
           <div className="vis-error" role="alert">
-            公開檔案清單需要完整重建，訪客目前可能拿不到圖片與音檔。請按下方「重建公開檔案清單」。公開內容本來就沒有圖片或音檔時可以忽略。
+            公開檔案清單尚未完整重建完成（或目前是空的），訪客可能拿不到部分圖片與音檔。其他分頁或瀏覽器正在重建的話請等它跑完，否則按下方「重建公開檔案清單」。公開內容本來就沒有圖片或音檔時可以忽略。
           </div>
         )}
         {!enabled && (
@@ -194,8 +194,8 @@ export default function RestrictionPanel() {
           disabled={
             enabled === null ||
             saving ||
-            rebuilding ||
-            (!enabled && !revocation?.ready)
+            // 停用任何時候都可以，重建只擋啟用
+            (!enabled && (rebuilding || !revocation?.ready))
           }
           onClick={() => void change(!enabled)}
         >
