@@ -27,6 +27,7 @@ import {
 } from '../lib/mediaUrl';
 import {
   confirmRestrictionForCleanup,
+  confirmRestrictionForLogout,
   GUEST_SNAPSHOT_KEY,
   holdGuestRecords,
   isGuestView,
@@ -367,7 +368,7 @@ let pendingLogout: Promise<void> | null = null;
  * flags／完成頁／便條／閱讀時數。共用瀏覽器的下一位訪客會直接繼承
  * 別人的閱讀足跡——這是隱私缺口，優先於「同一人登出再登入很無縫」。
  *
- * 清資料前先確認限制開關（`confirmRestrictionForCleanup`，有逾時上限）：
+ * 清資料前先確認限制開關（`confirmRestrictionForLogout`，有逾時上限）：
  * 記住的值可能過期，而下面的清除收不回來。
  *
  * ⚠️ **四個步驟的順序不可對調**，每一步都在擋一個具體事故：
@@ -396,7 +397,7 @@ let pendingLogout: Promise<void> | null = null;
  */
 async function performLogout(expired: boolean): Promise<void> {
   // 要在 destroy 之前問完：destroy 與清 session 之間不插入等待
-  const restriction = await confirmRestrictionForCleanup();
+  const restriction = await confirmRestrictionForLogout();
   const flushed = await serverAdapter?.destroy();
   serverAdapter = null;
   session = null;
@@ -491,17 +492,17 @@ export const uepReaderAuth = {
     const restriction = await confirmation;
     /* 訪客進度由新帳號繼承（setAdapter 的 absent 分支上傳），身分被
        消費掉——不留還原點，之後登出以全新訪客看待 */
-    // 限制開啟時訪客沒有進度，新帳號從乾淨狀態開始
     if (restriction === 'on') {
-      clearGuestSnapshot();
+      // 限制開啟時訪客沒有進度，新帳號從乾淨狀態開始
       getProgressManager().reset({ keepObserverEver: false });
     } else if (isGuestView()) {
-      // 確認不了：從本機鏡像接手可繼承的進度，快照留著
+      // 確認不了而 store 是空白的：從本機鏡像接手可繼承的進度
       const inherited = guestProgress();
       if (inherited) getProgressManager().restoreSnapshot(inherited);
-    } else {
-      clearGuestSnapshot();
     }
+    /* 開啟時快照本該作廢，否則已被新帳號接手；留著會在之後登出時還原到
+       裝置上，讓下一個帳號再繼承一次 */
+    clearGuestSnapshot();
     applyAuthData(res.data);
     await attachServerAdapter();
     return { ok: true };

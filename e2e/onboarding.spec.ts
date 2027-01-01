@@ -74,7 +74,7 @@ test.describe('入站儀式 — 限制開啟', () => {
         localStorage.setItem('uep.viewer.restriction.v1', 'off');
       }
     });
-    await answerRestriction(page, 'on', 3000);
+    await answerRestriction(page, 'on', 1500);
     await page.goto('/history');
     await page.waitForFunction(
       () => localStorage.getItem('uep.viewer.restriction.v1') === 'on'
@@ -86,7 +86,7 @@ test.describe('入站儀式 — 限制開啟', () => {
 
   test('深連結留在原頁，不出現儀式', async ({ page }) => {
     // 回覆晚於儀式掛載，掛載當下的限制狀態是未知
-    await answerRestriction(page, 'on', 3000);
+    await answerRestriction(page, 'on', 1500);
     await page.goto('/history');
     await page.waitForFunction(
       () =>

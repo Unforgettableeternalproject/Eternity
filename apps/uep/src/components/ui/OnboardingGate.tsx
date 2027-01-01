@@ -112,6 +112,25 @@ function isPristine(state: ProgressState): boolean {
  *  （z-index 在 fixed + 有 transform 祖先時不一定夠力，用 class 最保險） */
 const ONBOARDING_ACTIVE_CLASS = 'uep-onboarding-active';
 
+/** 比對「還在不在同一頁」用；`from` 參數由旗標主機消費後移除，不算換頁 */
+function currentAddress(): string {
+  const url = new URL(window.location.href);
+  url.searchParams.delete('from');
+  return url.pathname + url.search;
+}
+
+/** 這個點擊是否會讓目前分頁離開本頁 */
+function navigatesAway(event: MouseEvent): boolean {
+  if (event.defaultPrevented || event.button !== 0) return false;
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+    return false;
+  }
+  const link = (event.target as Element | null)?.closest?.('a');
+  const href = link?.getAttribute('href');
+  if (!link || !href || href.startsWith('#')) return false;
+  return link.target !== '_blank' && !link.hasAttribute('download');
+}
+
 export default function OnboardingGate() {
   const [stage, setStage] = useState<Stage>('hidden');
 
@@ -174,6 +193,7 @@ export default function OnboardingGate() {
   useEffect(() => {
     let cancelled = false;
     let stopWaiting: (() => void) | null = null;
+    let stopWatching: (() => void) | null = null;
 
     // 掛載當下就記下：等待限制狀態期間，本頁自己可能已寫入進度
     const hadRecord = hasIdentityRecord();
@@ -245,8 +265,28 @@ export default function OnboardingGate() {
       window.location.pathname !== '/' &&
       getRestrictionState() !== 'on'
     ) {
+      // 等待期間使用者可能已經往別處去：那時不導向，免得蓋掉他的導航
+      const startedAt = currentAddress();
+      let leaving = false;
+      const leave = () => {
+        leaving = true;
+      };
+      // 點了連結但新頁面還沒載入時網址不變，iOS 又沒有 beforeunload
+      const onClick = (event: MouseEvent) => {
+        if (navigatesAway(event)) leave();
+      };
+      window.addEventListener('beforeunload', leave);
+      // bfcache 還原的頁面一定先經過 pagehide
+      window.addEventListener('pagehide', leave);
+      document.addEventListener('click', onClick);
+      stopWatching = () => {
+        window.removeEventListener('beforeunload', leave);
+        window.removeEventListener('pagehide', leave);
+        document.removeEventListener('click', onClick);
+      };
       void confirmRestriction().then(() => {
-        if (!cancelled) open();
+        stopWatching?.();
+        if (!cancelled && !leaving && currentAddress() === startedAt) open();
       });
     } else {
       open();
@@ -254,6 +294,7 @@ export default function OnboardingGate() {
 
     return () => {
       cancelled = true;
+      stopWatching?.();
       stopWaiting?.();
       window.removeEventListener(VIEWER_CHANGE_EVENT, onViewerChange);
     };

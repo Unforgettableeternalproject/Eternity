@@ -608,6 +608,66 @@ describe('限制開啟時的登出', () => {
     expect(asked).toBe(1);
   });
 
+  it('確認不了時註冊：快照一併清掉，之後登出不會再還原', async () => {
+    answer = 'timeout';
+    loggedInWithSnapshot();
+    const { uepReaderAuth } = await freshAuth();
+    vi.useFakeTimers();
+    const out = uepReaderAuth.logout();
+    await vi.advanceTimersByTimeAsync(4000);
+    await out;
+    const joined = uepReaderAuth.register({
+      username: 'reader-one',
+      password: 'password-123',
+    });
+    await vi.advanceTimersByTimeAsync(4000);
+    await joined;
+    vi.useRealTimers();
+    expect(window.localStorage.getItem(SNAPSHOT)).toBeNull();
+
+    // 下一次載入確認為關閉
+    answer = 'off';
+    delete window.__uepViewer;
+    await uepReaderAuth.logout();
+    expect(stored(PROGRESS)).not.toContain('history/old-guest');
+  });
+
+  it.each([null, 'off'] as const)(
+    '記住值是 %s、確認不了的登出：短暫等待後照原流程還原快照',
+    async (remembered) => {
+      if (remembered) window.localStorage.setItem(RESTRICTION, remembered);
+      else window.localStorage.removeItem(RESTRICTION);
+      answer = 'timeout';
+      loggedInWithSnapshot();
+      const { uepReaderAuth } = await freshAuth();
+      vi.useFakeTimers();
+      const done = vi.fn();
+      void uepReaderAuth.logout().then(done);
+      await vi.advanceTimersByTimeAsync(799);
+      expect(uepReaderAuth.isLoggedIn()).toBe(true);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(done).toHaveBeenCalled();
+      expect(stored(PROGRESS)).toContain('history/old-guest');
+      expect(stored(PROGRESS)).not.toContain('account-only');
+      expect(window.localStorage.getItem(SNAPSHOT)).toBeNull();
+      await vi.advanceTimersByTimeAsync(4000);
+    }
+  );
+
+  it('記住開啟：等到確認逾時才動手，重複登出只問一次', async () => {
+    answer = 'timeout';
+    loggedInWithSnapshot();
+    const { uepReaderAuth } = await freshAuth();
+    vi.useFakeTimers();
+    const both = Promise.all([uepReaderAuth.logout(), uepReaderAuth.logout()]);
+    await vi.advanceTimersByTimeAsync(3999);
+    expect(uepReaderAuth.isLoggedIn()).toBe(true);
+    await vi.advanceTimersByTimeAsync(1);
+    await both;
+    expect(uepReaderAuth.isLoggedIn()).toBe(false);
+    expect(asked).toBe(1);
+  });
+
   it('多個來源同時發現過期：只登出、只提示一次', async () => {
     const info = vi.fn();
     window.__uepToastManager = {

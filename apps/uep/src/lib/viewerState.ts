@@ -53,6 +53,7 @@ export interface LoginRequiredDetail {
 
 const UNKNOWN_REUSE_MS = 15_000;
 const ANSWER_REUSE_MS = 15_000;
+const LOGOUT_BRIEF_WAIT_MS = 800;
 
 interface ViewerStore {
   state: RestrictionState;
@@ -273,6 +274,23 @@ export function confirmRestrictionForCleanup(): Promise<RestrictionAnswer> {
     return Promise.resolve(answer);
   }
   return confirmRestriction();
+}
+
+/**
+ * 登出前的確認。記住「開啟」時等到確認函式自己的逾時；記住的不是開啟時只等
+ * 一下子，沒答案就照記住值走，端點掛住不拖慢一般的登出。查詢不中止，晚到的
+ * 答案仍會記下。
+ */
+export function confirmRestrictionForLogout(): Promise<RestrictionAnswer> {
+  const confirmation = confirmRestrictionForCleanup();
+  if (isRestrictionConfirmedOn()) return confirmation;
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => resolve('unknown'), LOGOUT_BRIEF_WAIT_MS);
+    void confirmation.then((answer) => {
+      clearTimeout(timer);
+      resolve(answer);
+    });
+  });
 }
 
 /** 本次載入暫時照訪客呈現；不寫入任何東西 */

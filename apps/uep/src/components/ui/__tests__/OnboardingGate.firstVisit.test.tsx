@@ -227,6 +227,47 @@ describe('OnboardingGate：深連結上的限制狀態確認', () => {
     expect(replace).toHaveBeenCalledExactlyOnceWith('/');
   });
 
+  it.each([
+    ['頁面正在卸載', () => window.dispatchEvent(new Event('beforeunload'))],
+    [
+      '頁面已隱藏（含 bfcache）',
+      () => window.dispatchEvent(new Event('pagehide')),
+    ],
+    ['網址已經換了', () => goTo('/echoes')],
+    [
+      '使用者點了連結',
+      () => {
+        const link = document.createElement('a');
+        link.href = '/visuals';
+        document.body.appendChild(link);
+        fireEvent.click(link);
+        link.remove();
+      },
+    ],
+  ])('等待期間%s：回覆後不導向', async (_name, happen) => {
+    await visit();
+    happen();
+    await answer('off');
+    expect(replace).not.toHaveBeenCalled();
+  });
+
+  it('等待期間只是旗標主機移除 from 參數：仍導向', async () => {
+    Object.defineProperty(window, 'location', {
+      configurable: true,
+      value: {
+        pathname: '/history',
+        search: '',
+        href: 'http://localhost/history?from=portal',
+        replace,
+      },
+    });
+    const { OnboardingGate } = await loadPage();
+    render(<OnboardingGate />);
+    goTo('/history');
+    await answer('off');
+    expect(replace).toHaveBeenCalledExactlyOnceWith('/');
+  });
+
   it('記住關閉但已改為開啟：留在原網址', async () => {
     window.localStorage.setItem(RESTRICTION, 'off');
     await visit();
