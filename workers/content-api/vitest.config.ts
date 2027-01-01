@@ -38,6 +38,9 @@ export default defineConfig(async () => {
       name: 'content-api',
       include: ['src/**/*.{test,spec}.ts'],
       setupFiles: ['./vitest.setup.ts'],
+      // 與其他套件的測試接連執行時 I/O 飽和，單項測試會撞破預設的 5 秒上限；
+      // 理由同 apps/uep/vitest.config.ts 的 testTimeout
+      testTimeout: 20_000,
     },
   };
 });
