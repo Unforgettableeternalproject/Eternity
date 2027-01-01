@@ -11,7 +11,7 @@
 
 import { scanGrantedFlags } from './flags-scan';
 import { completionFlag } from '../../../apps/uep/src/progress/completionFlag';
-import { isGuestReadable } from './viewer-access';
+import { ALWAYS_PUBLIC_SQL, isGuestReadable } from './viewer-access';
 import { isExcludedRow, isStaticallyLocked, parseMetadata } from './visibility';
 
 export type GuestFlags = ReadonlySet<string>;
@@ -79,7 +79,7 @@ export async function computeGuestFlags(db: D1Database): Promise<GuestFlags> {
   const { results } = await db
     .prepare(
       `SELECT id, area, slug, page_type, status, deleted_at, is_public, parent_id, metadata,
-              CASE WHEN (is_public = 1 OR slug = 'homepage')
+              CASE WHEN (is_public = 1 OR ${ALWAYS_PUBLIC_SQL})
                         AND instr(content, 'progress-marker') > 0
                    THEN content ELSE '' END AS content
        FROM pages WHERE area = 'history' AND deleted_at IS NULL`

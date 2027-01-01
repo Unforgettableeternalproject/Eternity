@@ -199,14 +199,27 @@ export interface VisibilityRow {
 /**
  * 恆公開頁面：各區首頁、Storage 的更新公告，以及公告的容器
  * （`storage/changelog`，沒有它清單走不到公告）。
+ *
+ * History 的「三向通道」與 Echoes 的「空白廣場」是掛著整棵樹的區域入口，
+ * 視同首頁。只認這兩頁本身，底下的子頁照常判定。
+ *
+ * 規則另有 SQL 版本 `ALWAYS_PUBLIC_SQL`，兩者要一起改。
  */
 export function isAlwaysPublic(page: { area: string; slug: string }): boolean {
   if (page.slug === 'homepage') return true;
+  if (page.area === 'history' && page.slug === 'passage') return true;
+  if (page.area === 'echoes' && page.slug === 'plaza') return true;
   return (
     page.area === 'storage' &&
     (page.slug === 'changelog' || page.slug.startsWith('changelog/'))
   );
 }
+
+/** `isAlwaysPublic` 的 SQL 條件，供 `pages` 的查詢使用 */
+export const ALWAYS_PUBLIC_SQL = `(slug = 'homepage'
+  OR (area = 'history' AND slug = 'passage')
+  OR (area = 'echoes' AND slug = 'plaza')
+  OR (area = 'storage' AND (slug = 'changelog' OR slug LIKE 'changelog/%')))`;
 
 /**
  * 訪客能否讀取這一頁。草稿、刪除、手動封存、恆鎖定與純潔者限定一律不可；

@@ -26,6 +26,7 @@ import {
   trustResetStatements,
 } from '../public-refs';
 import { handleVisibilityRoutes } from '../admin-visibility';
+import { computeGuestFlags } from '../guest-gate';
 import guestViewSource from '../guest-view.ts?raw';
 import guestContract from './fixtures/guest-contract.json';
 import indexSource from '../index.ts?raw';
@@ -1253,12 +1254,12 @@ describe('History 裁剪', () => {
   });
 
   it('page 容器不佔裁剪名額', async () => {
-    await seed({ id: 'history/passage', type: 'page', sort: 0 });
+    await seed({ id: 'history/wrap', type: 'page', sort: 0 });
     await seed({ id: 'history/note', type: 'page', sort: 2 });
     await seed({
       id: 'history/z1',
       type: 'zone',
-      parent: 'history/passage',
+      parent: 'history/wrap',
     });
     expect(await tree()).toBe('?(?)');
   });
@@ -2911,5 +2912,304 @@ describe('放行紀錄的可信範圍', () => {
     expect(on.status).toBe(503);
     resetGuestRestrictionCache();
     expect(await isGuestRestrictionEnabled(db())).toBe(false);
+  });
+});
+
+describe('區域入口容器恆公開', () => {
+  const ENTRANCES = ['history/passage', 'echoes/plaza'];
+  const admin = () => token('super_admin', 'boss');
+
+  beforeEach(async () => {
+    await reset();
+    await db().prepare('DELETE FROM public_asset_refs').run();
+    await setRestriction(true);
+  });
+
+  it.each(ENTRANCES)('%s 未標公開仍可讀', async (id) => {
+    const [area] = id.split('/');
+    await seed({ id, type: 'page', title: '入口' });
+
+    const page = await call(`/api/content/${id}`);
+    expect(page.status).toBe(200);
+    expect(page.json.data.title).toBe('入口');
+
+    const [root] = (await call(`/api/content/${area}/tree`)).json.data;
+    expect(root).toMatchObject({ title: '入口' });
+    expect(root.metadata.loginRequired).toBeUndefined();
+
+    const report = await call(`/api/admin/visibility?area=${area}`, {
+      token: await admin(),
+    });
+    expect(report.json.data.pages[0]).toMatchObject({
+      id,
+      isPublic: false,
+      alwaysPublic: true,
+      guestReadable: true,
+    });
+  });
+
+  it.each(ENTRANCES)('%s 底下的公開頁不列為位在非公開頁之下', async (id) => {
+    const [area] = id.split('/');
+    await seed({ id, type: 'page' });
+    await seed({ id: `${area}/child`, parent: id, isPublic: true });
+    const report = await call(`/api/admin/visibility?area=${area}`, {
+      token: await admin(),
+    });
+    expect(report.json.data.publicUnderPrivate).toEqual([]);
+  });
+
+  it('空白廣場只改內文時收回自己與引用它的條目頁', async () => {
+    await seed({ id: 'echoes/plaza', type: 'page' });
+    await seed({
+      id: 'concepts/entry',
+      type: 'type',
+      content: [{ sourcePageIds: ['echoes/plaza'] }],
+    });
+    await db()
+      .prepare(
+        `INSERT INTO public_asset_refs (owner_id, asset_key) VALUES
+           ('echoes/plaza', 'images/a.png'), ('concepts/entry', 'images/b.png')`
+      )
+      .run();
+    await db()
+      .prepare("UPDATE pages SET content = '[{}]' WHERE id = 'echoes/plaza'")
+      .run();
+    const { results } = await db()
+      .prepare('SELECT owner_id FROM public_asset_refs')
+      .all();
+    expect(results).toEqual([]);
+  });
+
+  it.each([
+    'history/note',
+    'echoes/photo',
+    'storage/passage',
+    'visuals/plaza',
+    'history/plaza',
+    'echoes/passage',
+    'history/passage/x',
+    'echoes/plaza/x',
+  ])('%s 不受影響', async (id) => {
+    await seed({ id, type: 'page' });
+    expect((await call(`/api/content/${id}`)).status).toBe(403);
+  });
+
+  /** 三向通道與三個非公開 zone，各帶篇章與段落 */
+  async function seedClosedZones() {
+    await seed({
+      id: 'history/passage',
+      type: 'page',
+      title: '三向通道',
+      content: rich(
+        [
+          '<p>入口段落</p>',
+          '<div class="content-card" data-nav-ref="cnry-z1"><strong>卡片</strong></div>',
+          '<a href="@page:history/cnry-z1" title="cnry-linktitle">內部連結</a>',
+          '<a href="/history/cnry-z2" aria-label="cnry-linklabel">路徑連結</a>',
+        ].join('')
+      ),
+    });
+    for (const n of [1, 2, 3]) {
+      const zone = `history/cnry-z${n}`;
+      await seed({
+        id: zone,
+        parent: 'history/passage',
+        type: 'zone',
+        sort: n,
+        content: rich('<p>cnry-zonebody</p>'),
+      });
+      await seed({ id: `${zone}/cnry-ch`, parent: zone, type: 'chapter' });
+      await seed({
+        id: `${zone}/cnry-sec`,
+        parent: `${zone}/cnry-ch`,
+        content: rich('<p>cnry-sectionbody</p>'),
+      });
+    }
+  }
+
+  it('三向通道底下全非公開時：入口可讀，只留一個遮罩存根', async () => {
+    await seedClosedZones();
+    const res = await call('/api/content/history/tree');
+    const tree = res.json.data;
+    expect(tree).toHaveLength(1);
+    expect(tree[0]).toMatchObject({
+      id: 'history/passage',
+      slug: 'passage',
+      title: '三向通道',
+    });
+    expect(shape(tree)).toBe('passage(?)');
+    expect(tree[0].children[0].children).toEqual([]);
+    expect(res.text).not.toContain('cnry');
+  });
+
+  it('三向通道單頁可讀，指向非公開子頁的參照已移除', async () => {
+    await seedClosedZones();
+    const res = await call('/api/content/history/passage');
+    expect(res.status).toBe(200);
+    const html = res.json.data.content[0].content as string;
+    expect(html).toContain('入口段落');
+    expect(html).toContain('<strong>卡片</strong>');
+    expect(html).not.toContain('data-nav-ref');
+    expect(res.text).not.toContain('cnry');
+  });
+
+  it('三向通道下有公開篇章時：篇章可達，其後一個遮罩', async () => {
+    await seed({ id: 'history/passage', type: 'page', title: '三向通道' });
+    for (const n of [1, 2, 3]) {
+      await seed({
+        id: `history/z${n}`,
+        parent: 'history/passage',
+        type: 'zone',
+        sort: n,
+      });
+    }
+    for (const [index, isPublic] of [true, false, false].entries()) {
+      await seed({
+        id: `history/z1/ch${index + 1}`,
+        parent: 'history/z1',
+        type: 'chapter',
+        sort: index,
+        isPublic,
+      });
+    }
+    const res = await call('/api/content/history/tree');
+    expect(shape(res.json.data)).toBe('passage(?(z1/ch1 ?) ?)');
+    expect(res.text).not.toContain('cnry');
+  });
+
+  it('空白廣場底下全非公開時：入口可讀，分區合併成一個存根', async () => {
+    await seed({ id: 'echoes/plaza', type: 'page', title: '空白廣場' });
+    for (const [index, name] of ['a', 'b', 'c', 'd'].entries()) {
+      await seed({
+        id: `echoes/${name}`,
+        parent: 'echoes/plaza',
+        type: 'cluster',
+        sort: index,
+      });
+    }
+    const tree = (await call('/api/content/echoes/tree')).json.data;
+    expect(tree).toHaveLength(1);
+    expect(tree[0].title).toBe('空白廣場');
+    expect(tree[0].children).toHaveLength(1);
+    expect(tree[0].children[0]).toMatchObject({
+      title: '',
+      metadata: { loginRequired: true },
+    });
+  });
+
+  it('三向通道授予的旗標列入靜態旗標集', async () => {
+    const marker = (flag: string) =>
+      rich(
+        `<div data-role="progress-marker" data-grants-flags="${flag}"></div>`
+      );
+    await seed({
+      id: 'history/passage',
+      type: 'page',
+      content: marker('met:entrance'),
+    });
+    await seed({
+      id: 'history/note',
+      type: 'page',
+      content: marker('met:note'),
+    });
+    const flags = await computeGuestFlags(db());
+    expect(flags.has('met:entrance')).toBe(true);
+    expect(flags.has('met:note')).toBe(false);
+  });
+
+  it.each(ENTRANCES)('%s 可作為條目的手動來源', async (id) => {
+    await seed({ id, type: 'page' });
+    await seed({
+      id: 'concepts/dossier',
+      type: 'type',
+      metadata: { stack_style: 'dossier' },
+      content: [
+        {
+          id: 'b1',
+          type: 'dossier',
+          content: JSON.stringify({
+            variants: [
+              {
+                id: 'v',
+                label: '',
+                subcategories: [
+                  {
+                    label: '分類',
+                    groups: [
+                      {
+                        label: '',
+                        entries: [{ name: '入口條目', sourcePageIds: [id] }],
+                      },
+                    ],
+                  },
+                ],
+              },
+            ],
+          }),
+        },
+      ],
+    });
+    const res = await call('/api/content/concepts/dossier');
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('入口條目');
+  });
+
+  it.each([
+    ['history/passage', true],
+    ['history/homepage', true],
+    ['history/note', false],
+  ])('%s 只改內文時收回相依引用：%s', async (id, revokes) => {
+    await seed({ id, type: 'page' });
+    await seed({ id: 'concepts/entry', type: 'type' });
+    await db()
+      .prepare(
+        "INSERT INTO public_asset_refs (owner_id, asset_key) VALUES ('concepts/entry', 'images/x.png')"
+      )
+      .run();
+    const dependents = async () =>
+      (await db()
+        .prepare('SELECT dependents FROM public_refs_state WHERE id = 1')
+        .first<{ dependents: number }>())!.dependents;
+    const before = await dependents();
+
+    await db()
+      .prepare("UPDATE pages SET content = '[{}]' WHERE id = ?")
+      .bind(id)
+      .run();
+
+    const { results } = await db()
+      .prepare('SELECT owner_id FROM public_asset_refs')
+      .all();
+    expect(results).toHaveLength(revokes ? 0 : 1);
+    expect((await dependents()) - before).toBe(revokes ? 1 : 0);
+  });
+
+  it('只套到 0036 的收回觸發器判定為機制不完整', async () => {
+    const migrations = JSON.parse(
+      (env as unknown as { TEST_MIGRATIONS: string }).TEST_MIGRATIONS
+    ) as Array<{ name: string; queries: string[] }>;
+    const definition = (prefix: string) =>
+      migrations
+        .find((m) => m.name.startsWith(prefix))!
+        .queries.find((q) =>
+          q.includes('CREATE TRIGGER IF NOT EXISTS pages_public_refs_update')
+        )!;
+    /** 建回指定版本，起算表照樣排在最後 */
+    const install = async (sql: string) => {
+      await db().prepare('DROP TRIGGER pages_public_refs_update').run();
+      await db().prepare(sql).run();
+      await rebuildEpochTable();
+    };
+
+    await install(definition('0036'));
+    try {
+      expect(await checkRevocation(db())).toMatchObject({
+        ready: false,
+        missing: ['pages_public_refs_update'],
+      });
+    } finally {
+      await install(definition('0037'));
+    }
+    expect((await checkRevocation(db())).ready).toBe(true);
   });
 });

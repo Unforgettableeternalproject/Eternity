@@ -4,8 +4,8 @@
  * 引用一律從「訪客實際會收到的回應」抽取。表裡查不到的 key 視為非公開。
  *
  * 保證的分工：
- * - 收回：資料庫 trigger（migration 0036）在資料變更的同一個語句內刪掉相關
- *   owner 的列，因此之後任何一步失敗都只會少放行。
+ * - 收回：資料庫 trigger（migration 0036、0037）在資料變更的同一個語句內刪掉
+ *   相關 owner 的列，因此之後任何一步失敗都只會少放行。
  * - 重建：本模組。同一 owner 的刪除與寫入在同一個 batch，且只有在讀取後
  *   沒有新的失效（generation 未變）時才寫入。
  * - 信任：放行紀錄只有在 trigger 從清單清空後一直都在時才算數，見
@@ -24,9 +24,9 @@ import {
   readableConceptsIds,
 } from './guest-view';
 import type { Env, PageRow } from './types';
-import { isGuestRestrictionEnabled } from './viewer-access';
+import { ALWAYS_PUBLIC_SQL, isGuestRestrictionEnabled } from './viewer-access';
 
-/** 資料變動時收回放行紀錄的 trigger（migration 0036） */
+/** 資料變動時收回放行紀錄的 trigger（migration 0036、0037） */
 export const REVOCATION_TRIGGERS = [
   'pages_public_refs_insert',
   'pages_public_refs_update',
@@ -49,13 +49,34 @@ export interface RevocationStatus {
 const EPOCH_TABLE = 'public_refs_epoch';
 const WATCHED = [...REVOCATION_TRIGGERS, 'public_refs_state'];
 
-/** 同名物件掛在別的表上（例如表改名保留後另建新表）等同不存在 */
-function isExpected(row: { name: string; type: string; tbl_name: string }) {
+/**
+ * trigger 定義必須含有的片段。恆公開的 History 頁若不在例外清單裡，改它的
+ * 內文不會收回相依頁面，缺少片段的舊定義視同沒有這個 trigger。
+ */
+const REQUIRED_SQL: Record<string, string> = {
+  pages_public_refs_update: "NEW.slug NOT IN ('homepage', 'passage')",
+};
+
+/**
+ * 同名物件掛在別的表上（例如表改名保留後另建新表），或定義是舊版，
+ * 都等同不存在
+ */
+function isExpected(row: {
+  name: string;
+  type: string;
+  tbl_name: string;
+  sql: string | null;
+}) {
   if (row.name === 'public_refs_state' || row.name === EPOCH_TABLE) {
     return row.type === 'table';
   }
   const table = row.name.startsWith('pages_') ? 'pages' : 'site_homepage';
-  return row.type === 'trigger' && row.tbl_name === table;
+  const required = REQUIRED_SQL[row.name];
+  return (
+    row.type === 'trigger' &&
+    row.tbl_name === table &&
+    (!required || !!row.sql?.includes(required))
+  );
 }
 /** `missing` 裡表示起算表存在、但排在某個受監看物件之前 */
 const EPOCH_OUTDATED = `${EPOCH_TABLE} 需重建`;
@@ -84,7 +105,7 @@ async function firstOrNull<T>(db: D1Database, sql: string): Promise<T | null> {
 async function inspectRevocation(db: D1Database): Promise<Revocation> {
   const { results } = await db
     .prepare(
-      `SELECT rowid AS position, name, type, tbl_name FROM sqlite_master
+      `SELECT rowid AS position, name, type, tbl_name, sql FROM sqlite_master
        WHERE name IN (${marks([...WATCHED, EPOCH_TABLE])})`
     )
     .bind(...WATCHED, EPOCH_TABLE)
@@ -93,6 +114,7 @@ async function inspectRevocation(db: D1Database): Promise<Revocation> {
       name: string;
       type: string;
       tbl_name: string;
+      sql: string | null;
     }>();
   const positions = new Map(
     (results || []).filter(isExpected).map((row) => [row.name, row.position])
@@ -239,8 +261,7 @@ const INSERT_ROWS = 45;
 
 /** 可能持有引用的頁面：訪客有機會讀到，且內容或 metadata 提到資產 */
 const CANDIDATE = `deleted_at IS NULL
-  AND (is_public = 1 OR slug = 'homepage'
-    OR (area = 'storage' AND (slug = 'changelog' OR slug LIKE 'changelog/%'))
+  AND (is_public = 1 OR ${ALWAYS_PUBLIC_SQL}
     OR (area = 'concepts' AND page_type = 'type'))
   AND (instr(content, 'images') > 0 OR instr(content, 'audio') > 0
     OR instr(content, 'files') > 0 OR instr(metadata, 'images') > 0

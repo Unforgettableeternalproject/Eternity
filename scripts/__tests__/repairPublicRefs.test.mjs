@@ -46,11 +46,14 @@ describe('repair-public-refs', () => {
     for (const step of steps) expect(step.startsWith(prefix)).toBe(true);
   });
 
-  it('清空並移除起算表、套用 migration、再清空', () => {
-    const [before, apply, after] = flat('local');
+  it('清空並移除起算表、依序套用 migration、再清空', () => {
+    const [before, apply, upgrade, after] = flat('local');
     expect(before).toContain('DELETE FROM public_asset_refs');
     expect(apply).toContain(
       '--file migrations/0036_public_refs_invalidation.sql'
+    );
+    expect(upgrade).toContain(
+      '--file migrations/0037_public_refs_entrance_pages.sql'
     );
     expect(before).toContain('DROP TABLE IF EXISTS public_refs_epoch');
     expect(after).toContain('DELETE FROM public_asset_refs');

@@ -21,7 +21,7 @@ import {
 } from './concepts-index';
 import { parseGateCondition } from './shared-rules';
 import { isReadableRow, type ReadableRow } from './guest-readable';
-import type { VisibilityRow } from './viewer-access';
+import { ALWAYS_PUBLIC_SQL, type VisibilityRow } from './viewer-access';
 import { isExcludedRow, isStaticallyLocked, parseMetadata } from './visibility';
 
 export interface ConceptsGuestPage {
@@ -80,8 +80,8 @@ export async function loadConceptsRows(
     // 手動來源可能指向任何一區
     db.prepare(
       `SELECT id, area, slug, page_type, status, deleted_at, is_public, metadata
-       FROM pages WHERE deleted_at IS NULL AND (is_public = 1 OR slug = 'homepage'
-         OR (area = 'storage' AND (slug = 'changelog' OR slug LIKE 'changelog/%')))`
+       FROM pages WHERE deleted_at IS NULL
+         AND (is_public = 1 OR ${ALWAYS_PUBLIC_SQL})`
     ),
   ]);
 

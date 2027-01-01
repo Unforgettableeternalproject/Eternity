@@ -1267,6 +1267,8 @@ describe('恆公開與公開頁的引用都能由 backfill 建立', () => {
     ];
     const pages = [
       { id: 'history/homepage', name: 'p-home' },
+      { id: 'history/passage', name: 'p-passage', type: 'page' },
+      { id: 'echoes/plaza', name: 'p-plaza', type: 'page' },
       { id: 'storage/changelog', name: 'p-log', type: 'type' },
       { id: 'storage/changelog/v1', name: 'p-v1' },
       { id: 'storage/open', name: 'p-open', isPublic: true },
@@ -1278,9 +1280,12 @@ describe('恆公開與公開頁的引用都能由 backfill 建立', () => {
     await backfill(200);
   });
 
-  it.each(['p-home', 'p-log', 'p-v1', 'p-open'])('%s', async (name) => {
-    expect(await assetStatus(`images/${name}.png`)).toBe(200);
-  });
+  it.each(['p-home', 'p-passage', 'p-plaza', 'p-log', 'p-v1', 'p-open'])(
+    '%s',
+    async (name) => {
+      expect(await assetStatus(`images/${name}.png`)).toBe(200);
+    }
+  );
 });
 
 describe('寫入後的分級重算', () => {

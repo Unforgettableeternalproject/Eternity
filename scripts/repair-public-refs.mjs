@@ -1,9 +1,9 @@
 /**
  * 修復訪客限制的「自動收回公開檔案」機制
  *
- * 重建 migration 0036 的觸發器、狀態列與起算表（migration 記為已套用後，
- * 再跑一次 migrate 不會補回被移除的物件），並清空公開檔案清單。修復後要到
- * 後台「公開設定」完整重建清單。
+ * 依序重跑 migration 0036、0037，重建觸發器、狀態列與起算表（migration 記為
+ * 已套用後，再跑一次 migrate 不會補回被移除的物件），並清空公開檔案清單。
+ * 修復後要到後台「公開設定」完整重建清單。
  *
  * 使用方式（三擇一）：
  *   node scripts/repair-public-refs.mjs --local
@@ -24,7 +24,11 @@ const WORKER_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
   '../workers/content-api'
 );
-const MIGRATION = 'migrations/0036_public_refs_invalidation.sql';
+/** 依編號順序套用：後面的檔案取代前面建立的物件 */
+export const MIGRATIONS = [
+  'migrations/0036_public_refs_invalidation.sql',
+  'migrations/0037_public_refs_entrance_pages.sql',
+];
 export const CONFIRM_TEXT = 'repair production';
 
 /** 正式 D1 的名稱。以完整名稱比對：測試庫的名稱以它為前綴 */
@@ -85,7 +89,7 @@ export function buildSteps(key) {
   const base = ['d1', 'execute', database, ...flags];
   return [
     [...base, '--command', BEFORE_SQL],
-    [...base, '--file', MIGRATION],
+    ...MIGRATIONS.map((file) => [...base, '--file', file]),
     [...base, '--command', AFTER_SQL],
   ];
 }

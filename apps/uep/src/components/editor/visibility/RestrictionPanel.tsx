@@ -182,7 +182,7 @@ export default function RestrictionPanel() {
               公開頁面：
               {publicCount === null
                 ? '讀取中…'
-                : `${publicCount} 頁（各區首頁與更新公告另外固定公開）`}
+                : `${publicCount} 頁（各區首頁、三向通道、空白廣場與更新公告固定公開，不需另外標記）`}
             </li>
             <li>公開檔案清單：啟用時會清空，並自動完整重建。</li>
             <li>前台網站需要先部署支援訪客限制的版本（請自行確認）。</li>

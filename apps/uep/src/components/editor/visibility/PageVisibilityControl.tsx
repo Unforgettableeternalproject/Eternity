@@ -138,7 +138,7 @@ export default function PageVisibilityControl({
       </label>
       <div className="pvc-hint">
         {row.alwaysPublic
-          ? '各區首頁與更新公告固定公開，無法切換。'
+          ? '各區首頁（含三向通道、空白廣場）與更新公告固定公開，無法切換。'
           : '立即寫入，不需要按儲存，也不會跟著版本還原或同步。限制啟用時，訪客看到的清單最長約一分鐘後才更新；取消公開後，已快取的圖片與音檔最長約五分鐘內仍開得到。'}
       </div>
       <div
