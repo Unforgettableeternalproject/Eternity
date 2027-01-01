@@ -400,9 +400,51 @@ export function htmlToMarkdown(html: string): string {
     }
   }
 
-  return (
-    walk(doc.body)
-      .replace(/\n{3,}/g, '\n\n')
-      .trim() + '\n'
-  );
+  /** 沒有文字、除 <br> 外沒有任何元素的段落 */
+  function isEmptyParagraph(node: Node): boolean {
+    if (node.nodeType !== Node.ELEMENT_NODE) return false;
+    const el = node as Element;
+    return (
+      el.tagName === 'P' &&
+      !el.textContent?.trim() &&
+      !el.querySelector(':not(br)')
+    );
+  }
+
+  // 頂層的空段落是作者留下的空白段，其餘內容照常轉換；
+  // 相鄰區塊之間有 k 個空段落時輸出 2(k+1) 個換行。
+  let output = '';
+  let pending = '';
+  let emptyCount = 0;
+  let afterHeading = false;
+
+  function flush() {
+    const block = pending.replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
+    pending = '';
+    if (!block.trim()) return false;
+    if (output) {
+      // 匯入端的標題語法會吞掉後面的空行，改用不可見的不換行空格行佔位
+      output += afterHeading
+        ? `\n\n${'\u00a0\n\n'.repeat(emptyCount)}`
+        : '\n'.repeat(2 * (emptyCount + 1));
+    }
+    output += block;
+    emptyCount = 0;
+    return true;
+  }
+
+  let lastTag = '';
+  for (const node of Array.from(doc.body.childNodes)) {
+    if (isEmptyParagraph(node)) {
+      if (flush()) afterHeading = /^H[1-3]$/.test(lastTag);
+      emptyCount += 1;
+      continue;
+    }
+    const text = walk(node);
+    if (text.trim()) lastTag = node.nodeName;
+    pending += text;
+  }
+  flush();
+
+  return output.trim() + '\n';
 }

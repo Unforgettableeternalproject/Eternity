@@ -19,6 +19,7 @@ import { TableHeader } from '@tiptap/extension-table-header';
 import { TableCell } from '@tiptap/extension-table-cell';
 import { Markdown } from '@tiptap/markdown';
 import { MarkdownPaste } from './MarkdownPaste';
+import { ClipboardEmptyParagraph } from './ClipboardEmptyParagraph';
 import UepDialogueNode from './UepDialogueNode';
 import InlineAudioNode from './InlineAudioNode';
 import ProgressMarkerNode from './ProgressMarkerNode';
@@ -61,6 +62,7 @@ export function buildEditorExtensions(extra: Extensions = []): Extensions {
     ...extra,
     Markdown,
     MarkdownPaste,
+    ClipboardEmptyParagraph,
   ];
 }
 
