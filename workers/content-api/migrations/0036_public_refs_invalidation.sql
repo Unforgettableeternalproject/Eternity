@@ -141,3 +141,15 @@ BEGIN
   UPDATE public_refs_state SET generation = generation + 1 WHERE id = 1;
   DELETE FROM public_asset_refs WHERE owner_id = 'site:homepage';
 END;
+
+-- 放行紀錄的起算點：清單清空時記下各 trigger 與狀態表在 sqlite_master 的
+-- rowid，之後任何一項被移除又建回（即使定義相同、期間沒有任何請求）都會
+-- 改變。沒有資料列代表尚未起算，清單不可信。
+--
+-- 本表必須是這些物件之中最後建立的：rowid 排在它們之後，建回的 trigger 才
+-- 不可能拿到原本的 rowid。之後的 migration 若重建了上面任何一項（例如重建
+-- pages 表），要一併 DROP 並重新建立本表。
+CREATE TABLE IF NOT EXISTS public_refs_epoch (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  fingerprint TEXT NOT NULL
+);

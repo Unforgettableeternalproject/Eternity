@@ -4,6 +4,7 @@ import { env } from 'cloudflare:workers';
 import {
   afterAll,
   beforeAll,
+  afterEach,
   beforeEach,
   describe,
   expect,
@@ -17,9 +18,14 @@ import { flattenConcepts } from '../guest-concepts';
 import {
   REVOCATION_TRIGGERS,
   assertRevocation,
+  checkRevocation,
   isRevocationReady,
+  refreshHomepageRefs,
+  refreshPublicRefs,
   resetRevocationCache,
+  trustResetStatements,
 } from '../public-refs';
+import { handleVisibilityRoutes } from '../admin-visibility';
 import guestViewSource from '../guest-view.ts?raw';
 import guestContract from './fixtures/guest-contract.json';
 import indexSource from '../index.ts?raw';
@@ -1827,18 +1833,25 @@ describe('/api/admin/guest-restriction', () => {
   it('寫入後回傳目前值並立即在本 isolate 生效', async () => {
     const auth = await admin();
     const revocation = { ready: true, missing: [] };
+    const needsRebuild = expect.any(Boolean);
     expect((await call(PATH, { token: auth })).json.data).toEqual({
       enabled: false,
       revocation,
+      needsRebuild,
     });
     expect(await isGuestRestrictionEnabled(db())).toBe(false);
     const on = await put({ enabled: true });
-    expect(on.json.data).toEqual({ enabled: true, revocation });
+    expect(on.json.data).toEqual({
+      enabled: true,
+      revocation,
+      needsRebuild,
+    });
     expect(await stored()).toBe('true');
     expect(await isGuestRestrictionEnabled(db())).toBe(true);
     expect((await put({ enabled: false })).json.data).toEqual({
       enabled: false,
       revocation,
+      needsRebuild,
     });
     expect(await isGuestRestrictionEnabled(db())).toBe(false);
   });
@@ -1868,6 +1881,15 @@ describe('/api/admin/guest-restriction', () => {
     }
   });
 });
+
+/** 修復腳本對起算表做的事：移除後依 0036 的定義重新建立 */
+async function rebuildEpochTable() {
+  const row = await db()
+    .prepare("SELECT sql FROM sqlite_master WHERE name='public_refs_epoch'")
+    .first<{ sql: string }>();
+  await db().prepare('DROP TABLE public_refs_epoch').run();
+  await db().prepare(row!.sql).run();
+}
 
 describe('收回機制不完整', () => {
   const RESTRICTION = '/api/admin/guest-restriction';
@@ -1904,6 +1926,7 @@ describe('收回機制不完整', () => {
     } finally {
       spy.mockRestore();
       await db().prepare(row!.sql).run();
+      await rebuildEpochTable();
       resetRevocationCache();
     }
   }
@@ -1933,6 +1956,7 @@ describe('收回機制不完整', () => {
       expect(state.json.data).toEqual({
         enabled: false,
         revocation: { ready: false, missing: [name] },
+        needsRebuild: false,
       });
       expect((await enable(false)).status).toBe(200);
     });
@@ -1944,9 +1968,10 @@ describe('收回機制不完整', () => {
     expect((await call(`/api/assets/${KEY}`)).status).toBe(200);
 
     await without('pages_public_refs_update', async () => {
-      // 既有紀錄還在，資產端點仍不放行
+      // 既有紀錄還在；匿名請求遇到缺口時不放行，並順手清掉
       expect(await refCount()).toBe(1);
       expect((await call(`/api/assets/${KEY}`)).status).toBe(403);
+      expect(await refCount()).toBe(0);
 
       const res = await backfill();
       expect(res.status).toBe(409);
@@ -2410,5 +2435,308 @@ describe('訪客回應的契約樣本', () => {
       historyPage: await body('/api/content/history/c1/a1/open'),
     };
     expect(actual).toEqual(guestContract);
+  });
+});
+
+describe('放行紀錄的可信範圍', () => {
+  const RESTRICTION = '/api/admin/guest-restriction';
+  const BACKFILL = '/api/admin/public-refs/backfill';
+  const KEY = 'images/open.png';
+  const OTHER = 'images/other.png';
+  const admin = () => token('super_admin', 'boss');
+  const asset = async (key = KEY) => (await call(`/api/assets/${key}`)).status;
+  const refCount = async () =>
+    (await db()
+      .prepare('SELECT COUNT(*) AS cnt FROM public_asset_refs')
+      .first<{ cnt: number }>())!.cnt;
+  const enable = async (enabled: boolean) =>
+    call(RESTRICTION, {
+      method: 'PUT',
+      token: await admin(),
+      body: { enabled },
+    });
+  const backfill = async (onlyMissing = false) =>
+    call(BACKFILL, {
+      method: 'POST',
+      token: await admin(),
+      body: { onlyMissing, limit: 25 },
+    });
+  const status = async () =>
+    (await call(RESTRICTION, { token: await admin() })).json.data;
+
+  let now = 0;
+  /** 讓 isolate 內的快取過期，但不直接清掉它 */
+  const pass = (ms: number) => {
+    now += ms;
+  };
+
+  async function dropTrigger(name: string): Promise<() => Promise<void>> {
+    const row = await db()
+      .prepare("SELECT sql FROM sqlite_master WHERE type='trigger' AND name=?")
+      .bind(name)
+      .first<{ sql: string }>();
+    await db().prepare(`DROP TRIGGER ${name}`).run();
+    return async () => {
+      await db().prepare(row!.sql).run();
+    };
+  }
+
+  const exec = (sql: string) => db().prepare(sql).run();
+  /** 手動建回的 trigger 排在起算表之後，跑過修復才算完整 */
+  const repair = rebuildEpochTable;
+
+  beforeEach(async () => {
+    await reset();
+    now = Date.now();
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    await exec('DELETE FROM public_asset_refs');
+    for (const [id, key] of [
+      ['history/open', KEY],
+      ['history/other', OTHER],
+    ]) {
+      await testEnv.ASSETS_BUCKET.put(key, 'x');
+      await seed({
+        id,
+        isPublic: true,
+        content: rich(`<img src="/api/assets/${key}">`),
+      });
+    }
+    expect((await enable(true)).status).toBe(200);
+    expect((await backfill()).status).toBe(200);
+    expect(await asset()).toBe(200);
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await repair();
+    resetRevocationCache();
+  });
+
+  const CHANGES = [
+    ['移除圖片', "UPDATE pages SET content='[]' WHERE id='history/open'"],
+    [
+      '鎖定',
+      `UPDATE pages SET metadata='{"locked":true}' WHERE id='history/open'`,
+    ],
+    [
+      '換圖',
+      `UPDATE pages SET content=replace(content,'open.png','new.png') WHERE id='history/open'`,
+    ],
+  ];
+
+  it.each(CHANGES)(
+    '停用期間的缺口（%s）：重新啟用後舊放行不復活',
+    async (_name, change) => {
+      expect((await enable(false)).status).toBe(200);
+      const restore = await dropTrigger('pages_public_refs_update');
+      await exec(change);
+      await restore();
+
+      expect((await enable(true)).status).toBe(409);
+      expect(await refCount()).toBe(0);
+      await repair();
+      expect((await enable(true)).status).toBe(200);
+      expect((await backfill(true)).status).toBe(200);
+      resetRevocationCache();
+      expect(await asset()).toBe(403);
+      expect(await asset(OTHER)).toBe(200);
+    }
+  );
+
+  it.each(CHANGES)(
+    '開關開著、缺口期間沒有任何請求（%s）：舊放行不算數',
+    async (_name, change) => {
+      const restore = await dropTrigger('pages_public_refs_update');
+      await exec(change);
+      await restore();
+      expect(await refCount()).toBe(2);
+
+      pass(61_000);
+      expect(await asset()).toBe(403);
+      expect((await status()).revocation.missing).toEqual([
+        'public_refs_epoch 需重建',
+      ]);
+      expect((await backfill(true)).status).toBe(409);
+
+      await repair();
+      expect((await status()).needsRebuild).toBe(true);
+      expect((await backfill(true)).status).toBe(200);
+      pass(11_000);
+      expect(await asset()).toBe(403);
+      expect(await asset(OTHER)).toBe(200);
+      expect((await status()).needsRebuild).toBe(false);
+    }
+  );
+
+  it.each([...REVOCATION_TRIGGERS])(
+    '%s 移除又建回，清單即不可信',
+    async (name) => {
+      await (
+        await dropTrigger(name)
+      )();
+      pass(61_000);
+      expect(await asset()).toBe(403);
+    }
+  );
+
+  it('同一個 trigger 第二次移除又建回仍然看得出來', async () => {
+    const recreate = async () => {
+      const restore = await dropTrigger('homepage_public_refs_delete');
+      await restore();
+    };
+    await recreate();
+    await repair();
+    expect((await backfill()).status).toBe(200);
+    pass(61_000);
+    expect(await asset()).toBe(200);
+
+    await recreate();
+    pass(61_000);
+    expect(await asset()).toBe(403);
+  });
+
+  it('起算表不存在視為機制不完整', async () => {
+    const row = await db()
+      .prepare("SELECT sql FROM sqlite_master WHERE name='public_refs_epoch'")
+      .first<{ sql: string }>();
+    await exec('DROP TABLE public_refs_epoch');
+    try {
+      pass(61_000);
+      expect(await asset()).toBe(403);
+      expect((await status()).revocation).toEqual({
+        ready: false,
+        missing: ['public_refs_epoch'],
+      });
+      expect((await backfill()).status).toBe(409);
+      expect((await enable(false)).status).toBe(200);
+      const res = await enable(true);
+      expect(res.status).toBe(409);
+      expect(res.json.error).toContain('public_refs_epoch');
+    } finally {
+      await exec(row!.sql);
+    }
+  });
+
+  it('重新起算在同一個 batch：任一步失敗就整批不生效', async () => {
+    const current = await checkRevocation(db());
+    await expect(
+      db().batch([
+        ...trustResetStatements(db(), current),
+        db().prepare(
+          "INSERT INTO public_refs_epoch (id, fingerprint) VALUES (2, 'x')"
+        ),
+      ])
+    ).rejects.toThrow();
+    expect(await refCount()).toBe(2);
+    expect((await checkRevocation(db())).trusted).toBe(true);
+  });
+
+  it('清單不可信時帶著 cursor 的重建從頭開始', async () => {
+    const first = await call(BACKFILL, {
+      method: 'POST',
+      token: await admin(),
+      body: { limit: 1 },
+    });
+    await (
+      await dropTrigger('homepage_public_refs_delete')
+    )();
+    await repair();
+    const second = await call(BACKFILL, {
+      method: 'POST',
+      token: await admin(),
+      body: { limit: 25, cursor: first.json.data.cursor },
+    });
+    expect(second.json.data.processed).toBe(2);
+  });
+
+  it('面板讀到不完整時清空紀錄', async () => {
+    const restore = await dropTrigger('pages_public_refs_delete');
+    expect((await status()).revocation.ready).toBe(false);
+    expect(await refCount()).toBe(0);
+    await restore();
+  });
+
+  it('已啟用時再次啟用不清紀錄', async () => {
+    expect((await enable(true)).status).toBe(200);
+    expect(await refCount()).toBe(2);
+    pass(61_000);
+    expect(await asset()).toBe(200);
+  });
+
+  it.each([
+    [
+      '頁面寫入',
+      () => refreshPublicRefs(testEnv, ['history/open'], null),
+    ] as const,
+    ['首頁寫入', () => refreshHomepageRefs(testEnv)] as const,
+  ])('%s路徑遇到缺口會清空並回報需要重建', async (_name, write) => {
+    const restore = await dropTrigger('pages_public_refs_insert');
+    expect(await refCount()).toBe(2);
+    expect(await write()).toBe(true);
+    expect(await refCount()).toBe(0);
+    await restore();
+  });
+
+  it('放行的判定快取 60 秒，不放行的快取 10 秒', async () => {
+    resetRevocationCache();
+    expect(await isRevocationReady(db())).toBe(true);
+    await exec('DELETE FROM public_refs_state');
+    pass(59_000);
+    expect(await isRevocationReady(db())).toBe(true);
+    pass(2_000);
+    expect(await isRevocationReady(db())).toBe(false);
+
+    await exec(
+      'INSERT INTO public_refs_state (id, generation, dependents) VALUES (1, 0, 0)'
+    );
+    pass(9_000);
+    expect(await isRevocationReady(db())).toBe(false);
+    pass(2_000);
+    expect(await isRevocationReady(db())).toBe(true);
+  });
+
+  /** 查 sqlite_master 一律丟錯的資料庫 */
+  async function brokenCheck(method: 'GET' | 'PUT', body?: unknown) {
+    const real = db();
+    const CONTENT_DB = {
+      prepare(sql: string) {
+        if (sql.includes('sqlite_master')) throw new Error('D1_ERROR: network');
+        return real.prepare(sql);
+      },
+      batch: (statements: D1PreparedStatement[]) => real.batch(statements),
+    } as unknown as D1Database;
+    const url = new URL(`http://localhost${RESTRICTION}`);
+    const response = await handleVisibilityRoutes(
+      RESTRICTION,
+      new Request(url, {
+        method,
+        headers: { Authorization: `Bearer ${await admin()}` },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }),
+      url,
+      { ...testEnv, CONTENT_DB },
+      {}
+    );
+    return {
+      status: response!.status,
+      json: (await response!.json()) as any,
+    };
+  }
+
+  it('檢查丟錯時仍可讀取與停用，紀錄不清', async () => {
+    const read = await brokenCheck('GET');
+    expect(read.status).toBe(200);
+    expect(read.json.data).toEqual({ enabled: true });
+
+    const off = await brokenCheck('PUT', { enabled: false });
+    expect(off.status).toBe(200);
+    expect(off.json.data).toEqual({ enabled: false });
+    expect(await refCount()).toBe(2);
+
+    const on = await brokenCheck('PUT', { enabled: true });
+    expect(on.status).toBe(503);
+    resetGuestRestrictionCache();
+    expect(await isGuestRestrictionEnabled(db())).toBe(false);
   });
 });

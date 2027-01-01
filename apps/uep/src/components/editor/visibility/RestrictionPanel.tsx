@@ -20,7 +20,15 @@ const ENDPOINT = '/api/admin/guest-restriction';
 interface RestrictionState {
   enabled: boolean;
   revocation?: { ready: boolean; missing: string[] };
+  needsRebuild?: boolean;
 }
+
+/** 修復收回機制要跑的腳本，依目前操作的環境 */
+const REPAIR_SCRIPT = {
+  本機環境: 'pnpm db:repair-public-refs:local',
+  測試環境: 'pnpm db:repair-public-refs:test',
+  正式環境: 'pnpm db:repair-public-refs:remote',
+} as const;
 
 const clock = (at: number) =>
   new Date(at).toLocaleTimeString('zh-TW', {
@@ -40,14 +48,12 @@ export default function RestrictionPanel() {
   const [publicCount, setPublicCount] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [acknowledged, setAcknowledged] = useState(false);
 
   const load = useCallback(async () => {
     setTarget(currentTarget());
     setStatus(null);
     setPublicCount(null);
     setError(null);
-    setAcknowledged(false);
     const [state, ...areas] = await Promise.all([
       apiFetch<RestrictionState>(ENDPOINT),
       ...VISIBILITY_AREAS.map((a) => fetchVisibility(a.id)),
@@ -68,10 +74,22 @@ export default function RestrictionPanel() {
     void load();
   }, [load]);
 
+  /** 只重讀開關狀態，不清掉畫面；讀不到回 null */
+  const refreshStatus = useCallback(async () => {
+    const res = await apiFetch<RestrictionState>(ENDPOINT);
+    if (!res.ok || !res.data) return null;
+    setStatus(res.data);
+    return res.data;
+  }, []);
+
+  // 重建完成後「需要完整重建」的提示可能已經不成立
+  useEffect(() => {
+    if (refs.phase === 'done') void refreshStatus();
+  }, [refs.phase, refreshStatus]);
+
   const enabled = status?.enabled ?? null;
   const revocation = status?.revocation;
   const rebuiltAt = refs.lastFullBase === target.base ? refs.lastFullAt : null;
-  const rebuilt = rebuiltAt !== null;
   const rebuilding = refs.phase === 'running';
 
   /** 環境和畫面上的狀態不是同一個時放棄操作並重讀 */
@@ -87,9 +105,7 @@ export default function RestrictionPanel() {
     const where = `目標：${target.label}。`;
     const dialog = getDialog();
     const first = next
-      ? rebuilt
-        ? '啟用後，未登入的訪客只看得到標為公開的內容。請先確認前台網站已部署支援訪客限制的版本，否則已登入的讀者也會看不到內容。'
-        : '公開檔案清單在這次操作中還沒有完整重建，啟用後訪客可能看不到公開頁面上的圖片與音檔。另請確認前台網站已部署支援訪客限制的版本。仍要繼續嗎？'
+      ? '啟用後，未登入的訪客只看得到標為公開的內容。啟用時會清空公開檔案清單並自動完整重建，完成前訪客看不到公開頁面上的圖片與音檔，請保留這個分頁直到重建完成。請先確認前台網站已部署支援訪客限制的版本，否則已登入的讀者也會看不到內容。'
       : '停用後，未登入的訪客可以看到全部內容。';
     const ok1 = await dialog.confirm(where + first, {
       title: next ? '啟用訪客限制' : '停用訪客限制',
@@ -115,13 +131,15 @@ export default function RestrictionPanel() {
     setSaving(false);
     if (!res.ok || !res.data) {
       getToast().error(`切換失敗：${res.error || '未知錯誤'}`);
+      // 回覆失敗不代表沒寫入，以伺服器的現況為準
+      const now = await refreshStatus();
+      if (now && !now.enabled) cancelPublicRefsRecheck();
       return;
     }
     setStatus(res.data);
     getToast().success(`訪客限制已${res.data.enabled ? '啟用' : '停用'}`);
-    setAcknowledged(false);
     if (res.data.enabled) {
-      void requestPublicRefsRebuild({ manual: true });
+      void requestPublicRefsRebuild({ full: true, manual: true });
       schedulePublicRefsRecheck(RECHECK_DELAY_MS);
     } else {
       cancelPublicRefsRecheck();
@@ -145,8 +163,13 @@ export default function RestrictionPanel() {
         {status && !revocation?.ready && (
           <div className="vis-error" role="alert">
             {revocation
-              ? `資料庫裡「內容變動時自動收回公開檔案」的機制不完整（缺少：${revocation.missing.join('、')}）。修復之前不能啟用，訪客也拿不到任何公開檔案。請先補跑資料庫更新，再完整重建公開檔案清單。`
+              ? `資料庫裡「內容變動時自動收回公開檔案」的機制不完整（缺少：${revocation.missing.join('、')}）。修復之前不能啟用，訪客也拿不到任何公開檔案。請執行 ${REPAIR_SCRIPT[target.label]}，完成後完整重建公開檔案清單。`
               : '無法確認資料庫的自動收回機制是否完整，暫時不能啟用。'}
+          </div>
+        )}
+        {enabled && status?.needsRebuild && !rebuilding && (
+          <div className="vis-error" role="alert">
+            公開檔案清單需要完整重建，訪客目前可能拿不到圖片與音檔。請按下方「重建公開檔案清單」。公開內容本來就沒有圖片或音檔時可以忽略。
           </div>
         )}
         {!enabled && (
@@ -161,24 +184,9 @@ export default function RestrictionPanel() {
                 ? '讀取中…'
                 : `${publicCount} 頁（各區首頁與更新公告另外固定公開）`}
             </li>
-            <li>
-              公開檔案清單：
-              {rebuiltAt !== null
-                ? `這個分頁在 ${clock(rebuiltAt)} 完整重建過（之後的變動不在內）`
-                : '這個分頁還沒有完整重建過'}
-            </li>
+            <li>公開檔案清單：啟用時會清空，並自動完整重建。</li>
             <li>前台網站需要先部署支援訪客限制的版本（請自行確認）。</li>
           </ol>
-        )}
-        {enabled === false && !rebuilt && (
-          <label className="vis-ack">
-            <input
-              type="checkbox"
-              checked={acknowledged}
-              onChange={(e) => setAcknowledged(e.target.checked)}
-            />
-            公開檔案清單尚未完整重建（可用下方按鈕重建）。我知道訪客可能看不到部分圖片與音檔，仍要啟用。
-          </label>
         )}
         <button
           type="button"
@@ -187,7 +195,7 @@ export default function RestrictionPanel() {
             enabled === null ||
             saving ||
             rebuilding ||
-            (!enabled && (!revocation?.ready || (!rebuilt && !acknowledged)))
+            (!enabled && !revocation?.ready)
           }
           onClick={() => void change(!enabled)}
         >
@@ -203,7 +211,7 @@ export default function RestrictionPanel() {
       <section className="vis-card">
         <h3>公開檔案清單</h3>
         <p className="vis-muted">
-          訪客只能取得公開內容用到的圖片與音檔。限制啟用期間，從後台存檔或改公開設定會自動維護；未啟用時不會。啟用限制之前，以及大量匯入、同步之後，請完整重建一次。
+          訪客只能取得公開內容用到的圖片與音檔。限制啟用期間，從後台存檔或改公開設定會自動維護；未啟用時不會。啟用限制時會自動完整重建；大量匯入、同步，或執行資料庫修復腳本之後，請再完整重建一次。
         </p>
         <button
           type="button"
@@ -215,6 +223,11 @@ export default function RestrictionPanel() {
         >
           重建公開檔案清單
         </button>
+        {rebuiltAt !== null && (
+          <p className="vis-muted">
+            這個分頁在 {clock(rebuiltAt)} 完整重建過（之後的變動不在內）
+          </p>
+        )}
         <p className="vis-muted" role="status">
           {rebuilding && `重建中，已處理 ${refs.processed} 頁`}
           {refs.phase === 'done' && `重建完成，本輪處理 ${refs.processed} 頁`}

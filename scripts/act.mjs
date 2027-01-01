@@ -159,6 +159,24 @@ const GROUPS = [
         warn: '會改動正式 D1 的結構，且不可自動回復。',
       },
       {
+        cmd: 'db:repair-public-refs:local',
+        desc: '修復公開檔案收回機制（本地）',
+      },
+      {
+        cmd: 'db:repair-public-refs:test',
+        desc: '修復公開檔案收回機制（test）',
+        danger: true,
+        confirm: 'test',
+        warn: '會寫入 test D1 並清空公開檔案清單。',
+      },
+      {
+        cmd: 'db:repair-public-refs:remote',
+        desc: '修復公開檔案收回機制（正式）',
+        danger: true,
+        confirm: 'remote',
+        warn: '會寫入正式 D1；完整重建前訪客拿不到公開圖片與音檔。',
+      },
+      {
         cmd: 'interlink:reindex:local',
         desc: '補建互聯衍生表（本地）',
         needs: 'content-api',

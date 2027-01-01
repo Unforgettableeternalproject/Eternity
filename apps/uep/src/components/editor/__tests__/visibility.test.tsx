@@ -300,13 +300,72 @@ describe('啟用開關', () => {
   const enableButton = () =>
     screen.getByRole('button', { name: '啟用訪客限制' });
 
-  it('清單未完整重建時，要先勾選確認才能啟用', async () => {
-    stubSwitch({ enabled: false, revocation: READY });
+  it('啟用後送出完整重建', async () => {
+    const calls: [string, unknown][] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.body) calls.push([url, JSON.parse(String(init.body))]);
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: url.includes('backfill')
+              ? { processed: 0, done: true }
+              : url.includes('guest-restriction')
+                ? {
+                    enabled: init?.method === 'PUT',
+                    revocation: READY,
+                    needsRebuild: false,
+                  }
+                : { pages: [], publicUnderPrivate: [] },
+          })
+        );
+      })
+    );
     render(<RestrictionPanel />);
     await screen.findByText('未啟用');
-    expect(enableButton()).toBeDisabled();
-    fireEvent.click(screen.getByLabelText(/仍要啟用/));
-    expect(enableButton()).toBeEnabled();
+    fireEvent.click(enableButton());
+    await waitFor(() =>
+      expect(calls).toContainEqual([
+        '/api/admin/public-refs/backfill',
+        { onlyMissing: false },
+      ])
+    );
+    resetPublicRefs();
+  });
+
+  it('已啟用而清單需要重建時提示', async () => {
+    stubSwitch({ enabled: true, revocation: READY, needsRebuild: true });
+    render(<RestrictionPanel />);
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '公開檔案清單需要完整重建'
+    );
+  });
+
+  it('停用的回覆失敗時改以伺服器現況為準', async () => {
+    let off = false;
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        if (init?.method === 'PUT') {
+          off = true;
+          return new Response('<html>', { status: 500 });
+        }
+        return new Response(
+          JSON.stringify({
+            ok: true,
+            data: url.includes('guest-restriction')
+              ? { enabled: !off }
+              : { pages: [], publicUnderPrivate: [] },
+          })
+        );
+      })
+    );
+    render(<RestrictionPanel />);
+    fireEvent.click(
+      await screen.findByRole('button', { name: '停用訪客限制' })
+    );
+    await screen.findByText('未啟用');
   });
 
   it.each([
@@ -320,7 +379,6 @@ describe('啟用開關', () => {
     stubSwitch({ enabled: false, revocation });
     render(<RestrictionPanel />);
     expect(await screen.findByRole('alert')).toHaveTextContent(message);
-    fireEvent.click(screen.getByLabelText(/仍要啟用/));
     expect(enableButton()).toBeDisabled();
   });
 

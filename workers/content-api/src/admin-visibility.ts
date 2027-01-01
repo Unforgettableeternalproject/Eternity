@@ -25,6 +25,7 @@ import {
   dependentsMark,
   checkRevocation,
   refreshPublicRefs,
+  trustResetStatements,
   resetRevocationCache,
   RevocationIncompleteError,
   withStaleFlag,
@@ -292,11 +293,85 @@ async function readRestrictionSetting(env: Env): Promise<boolean> {
   return parseGuestRestriction(row?.value) === true;
 }
 
+/**
+ * 開關以外的狀態欄位。檢查失敗時整組省略，後台顯示為無法確認；開關本身的
+ * 讀寫不受影響。
+ */
+async function revocationFields(env: Env) {
+  try {
+    const { ready, missing, trusted } = await checkRevocation(env.CONTENT_DB);
+    const ref = ready
+      ? await env.CONTENT_DB.prepare(
+          'SELECT 1 AS ok FROM public_asset_refs LIMIT 1'
+        ).first()
+      : null;
+    return {
+      revocation: { ready, missing },
+      needsRebuild: ready && (!trusted || !ref),
+    };
+  } catch (error) {
+    console.error('檢查公開檔案收回機制失敗：', error);
+    return {};
+  }
+}
+
+/**
+ * 寫入開關。由關轉開時在同一個 batch 清空放行紀錄：停用期間沒有任何檢查，
+ * 舊紀錄不能沿用。回傳拒絕啟用的回應，成功回 null。
+ */
+async function writeRestriction(
+  env: Env,
+  enabled: boolean,
+  cors: Record<string, string>
+): Promise<Response | null> {
+  const db = env.CONTENT_DB;
+  const upsert = db
+    .prepare(
+      `INSERT INTO uep_settings (key, value, updated_at)
+       VALUES ('guest_restriction', ?, datetime('now'))
+       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
+    )
+    .bind(JSON.stringify(enabled));
+
+  // 停用不做任何檢查
+  if (!enabled) {
+    await upsert.run();
+    return null;
+  }
+
+  let status;
+  try {
+    status = await checkRevocation(db);
+  } catch (error) {
+    console.error('檢查公開檔案收回機制失敗：', error);
+    return respond(
+      {
+        ok: false,
+        error: '無法確認資料庫的自動收回機制是否完整，訪客限制沒有啟用',
+      },
+      503,
+      cors
+    );
+  }
+  if (!status.ready) {
+    const { message } = new RevocationIncompleteError(status.missing);
+    return respond(
+      { ok: false, error: `訪客限制還不能啟用：${message}` },
+      409,
+      cors
+    );
+  }
+  if (await readRestrictionSetting(env)) await upsert.run();
+  else await db.batch([...trustResetStatements(db, status), upsert]);
+  return null;
+}
+
 async function handleRestriction(
   request: Request,
   env: Env,
   cors: Record<string, string>
 ): Promise<Response> {
+  let written: boolean | null = null;
   if (request.method === 'PUT') {
     let body: unknown;
     try {
@@ -308,25 +383,9 @@ async function handleRestriction(
     if (typeof enabled !== 'boolean') {
       return respond({ ok: false, error: 'enabled 必須是布林值' }, 400, cors);
     }
-    // 只擋啟用；停用任何時候都可以
-    if (enabled) {
-      const { ready, missing } = await checkRevocation(env.CONTENT_DB);
-      if (!ready) {
-        const { message } = new RevocationIncompleteError(missing);
-        return respond(
-          { ok: false, error: `訪客限制還不能啟用：${message}` },
-          409,
-          cors
-        );
-      }
-    }
-    await env.CONTENT_DB.prepare(
-      `INSERT INTO uep_settings (key, value, updated_at)
-       VALUES ('guest_restriction', ?, datetime('now'))
-       ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
-    )
-      .bind(JSON.stringify(enabled))
-      .run();
+    const refused = await writeRestriction(env, enabled, cors);
+    if (refused) return refused;
+    written = enabled;
     // 只清得到目前這個 isolate，其他 isolate 等快取過期
     resetGuestRestrictionCache();
     resetRevocationCache();
@@ -337,8 +396,8 @@ async function handleRestriction(
     {
       ok: true,
       data: {
-        enabled: await readRestrictionSetting(env),
-        revocation: await checkRevocation(env.CONTENT_DB),
+        enabled: written ?? (await readRestrictionSetting(env)),
+        ...(await revocationFields(env)),
       },
     },
     200,

@@ -8,6 +8,8 @@
  *   owner 的列，因此之後任何一步失敗都只會少放行。
  * - 重建：本模組。同一 owner 的刪除與寫入在同一個 batch，且只有在讀取後
  *   沒有新的失效（generation 未變）時才寫入。
+ * - 信任：放行紀錄只有在 trigger 從清單清空後一直都在時才算數，見
+ *   `public_refs_epoch`。
  *
  * 寫入路徑只重建變更的那幾頁；相依頁面由 backfill 補齊。
  */
@@ -40,61 +42,140 @@ export interface RevocationStatus {
   missing: string[];
 }
 
-/** 收回機制是否完整。缺任何一項，放行紀錄就可能不會隨內容變動收回 */
-export async function checkRevocation(
-  db: D1Database
-): Promise<RevocationStatus> {
+/**
+ * 紀錄「清單上次清空時的 schema 位置」的表，由 migration 0036 在所有受監看
+ * 物件之後建立。位置的意義見該檔。
+ */
+const EPOCH_TABLE = 'public_refs_epoch';
+const WATCHED = [...REVOCATION_TRIGGERS, 'public_refs_state'];
+/** `missing` 裡表示起算表存在、但排在某個受監看物件之前 */
+const EPOCH_OUTDATED = `${EPOCH_TABLE} 需重建`;
+
+export interface Revocation extends RevocationStatus {
+  /** 清單裡的紀錄是否全部寫於 trigger 連續存在的期間 */
+  trusted: boolean;
+  fingerprint: string;
+}
+
+const noSuchTable = (error: unknown) =>
+  error instanceof Error && /no such table/i.test(error.message);
+
+/** 查不到表時回 null，其他錯誤往外拋 */
+async function firstOrNull<T>(db: D1Database, sql: string): Promise<T | null> {
+  try {
+    return await db.prepare(sql).first<T>();
+  } catch (error) {
+    if (noSuchTable(error)) return null;
+    throw error;
+  }
+}
+
+async function inspectRevocation(db: D1Database): Promise<Revocation> {
   const { results } = await db
     .prepare(
-      `SELECT name FROM sqlite_master WHERE type = 'trigger'
-       AND name IN (${marks([...REVOCATION_TRIGGERS])})`
+      `SELECT rowid AS position, name FROM sqlite_master
+       WHERE name IN (${marks([...WATCHED, EPOCH_TABLE])})`
     )
-    .bind(...REVOCATION_TRIGGERS)
-    .all<{ name: string }>();
-  const present = new Set((results || []).map((row) => row.name));
-  const missing: string[] = REVOCATION_TRIGGERS.filter(
-    (name) => !present.has(name)
+    .bind(...WATCHED, EPOCH_TABLE)
+    .all<{ position: number; name: string }>();
+  const positions = new Map(
+    (results || []).map((row) => [row.name, row.position])
   );
-  let state: unknown = null;
-  try {
-    state = await db
-      .prepare('SELECT 1 AS ok FROM public_refs_state WHERE id = 1')
-      .first();
-  } catch (error) {
-    if (!(error instanceof Error && /no such table/i.test(error.message))) {
-      throw error;
+  const missing: string[] = REVOCATION_TRIGGERS.filter(
+    (name) => !positions.has(name)
+  );
+  const state = await firstOrNull(
+    db,
+    'SELECT 1 AS ok FROM public_refs_state WHERE id = 1'
+  );
+  if (!state) missing.push('public_refs_state');
+  const epoch = positions.get(EPOCH_TABLE);
+  if (epoch === undefined) missing.push(EPOCH_TABLE);
+  else if (WATCHED.some((name) => (positions.get(name) ?? 0) > epoch)) {
+    missing.push(EPOCH_OUTDATED);
+  }
+  const ready = missing.length === 0;
+  const fingerprint = WATCHED.map(
+    (name) => `${name}:${positions.get(name)}`
+  ).join(',');
+  const stored = ready
+    ? await firstOrNull<{ fingerprint: string }>(
+        db,
+        `SELECT fingerprint FROM ${EPOCH_TABLE} WHERE id = 1`
+      )
+    : null;
+  return {
+    ready,
+    missing,
+    trusted: stored?.fingerprint === fingerprint,
+    fingerprint,
+  };
+}
+
+/**
+ * 收回機制的現況。確定不完整時順手清空放行紀錄：缺 trigger 期間的內容變動
+ * 沒有收回它們。查詢本身失敗時往外拋，不清任何東西。
+ */
+export async function checkRevocation(db: D1Database): Promise<Revocation> {
+  const status = await inspectRevocation(db);
+  if (!status.ready) {
+    try {
+      await db.prepare('DELETE FROM public_asset_refs').run();
+    } catch (error) {
+      console.error('清空公開資產引用失敗：', error);
     }
   }
-  if (!state) missing.push('public_refs_state');
-  return { ready: missing.length === 0, missing };
+  return status;
+}
+
+/** 清空清單並以目前的 schema 位置重新起算；需與其他寫入同一個 batch */
+export function trustResetStatements(
+  db: D1Database,
+  { fingerprint }: Revocation
+): D1PreparedStatement[] {
+  return [
+    db.prepare('DELETE FROM public_asset_refs'),
+    db.prepare(`DELETE FROM ${EPOCH_TABLE}`),
+    db
+      .prepare(`INSERT INTO ${EPOCH_TABLE} (id, fingerprint) VALUES (1, ?)`)
+      .bind(fingerprint),
+  ];
 }
 
 export class RevocationIncompleteError extends Error {
   constructor(readonly missing: string[]) {
     super(
-      `資料庫裡「內容變動時自動收回公開檔案」的機制不完整，請先補跑資料庫更新（缺少：${missing.join('、')}）`
+      `資料庫裡「內容變動時自動收回公開檔案」的機制不完整（缺少：${missing.join('、')}）。請依目前環境執行修復腳本 pnpm db:repair-public-refs:local、:test 或 :remote，完成後到公開設定完整重建公開檔案清單`
     );
     this.name = 'RevocationIncompleteError';
   }
 }
 
-/**
- * 寫入放行紀錄前的檢查。不完整時一併清空現有紀錄：缺少 trigger 期間的
- * 內容變動沒有收回它們，修復之後也不能沿用。
- */
+async function requireComplete(db: D1Database): Promise<Revocation> {
+  const status = await checkRevocation(db);
+  if (!status.ready) throw new RevocationIncompleteError(status.missing);
+  return status;
+}
+
+/** 寫入放行紀錄前的檢查 */
 export async function assertRevocation(db: D1Database): Promise<void> {
-  const { ready, missing } = await checkRevocation(db);
-  if (ready) return;
-  try {
-    await db.prepare('DELETE FROM public_asset_refs').run();
-  } catch (error) {
-    console.error('清空公開資產引用失敗：', error);
+  const { trusted } = await requireComplete(db);
+  if (!trusted) {
+    throw new Error('公開檔案清單需要完整重建後才能寫入');
   }
-  throw new RevocationIncompleteError(missing);
+}
+
+/** 清單不可信時清空並重新起算；回傳是否清過 */
+export async function ensureTrust(db: D1Database): Promise<boolean> {
+  const status = await requireComplete(db);
+  if (status.trusted) return false;
+  await db.batch(trustResetStatements(db, status));
+  resetRevocationCache();
+  return true;
 }
 
 const READY_TTL_MS = 60_000;
-/** 不完整的結果快取短一些，修復後很快恢復放行 */
+/** 不放行的結果快取短一些，修復後很快恢復 */
 const NOT_READY_TTL_MS = 10_000;
 let revocationCache: { ready: boolean; at: number } | null = null;
 
@@ -103,8 +184,8 @@ export function resetRevocationCache(): void {
 }
 
 /**
- * 資產端點用：isolate 內快取，避免每個請求都查 `sqlite_master`。
- * 檢查本身失敗時視為不完整，且不快取。
+ * 資產端點用：放行紀錄現在能不能採信。isolate 內快取，避免每個請求都查
+ * `sqlite_master`；檢查本身失敗時不採信，且不快取。
  */
 export async function isRevocationReady(db: D1Database): Promise<boolean> {
   const now = Date.now();
@@ -113,8 +194,11 @@ export async function isRevocationReady(db: D1Database): Promise<boolean> {
     if (now - revocationCache.at < ttl) return revocationCache.ready;
   }
   try {
-    const { ready, missing } = await checkRevocation(db);
-    if (!ready) console.error('公開檔案收回機制不完整：', missing);
+    const status = await checkRevocation(db);
+    const ready = status.ready && status.trusted;
+    if (!ready) {
+      console.error('公開檔案放行紀錄不可採信：', status.missing);
+    }
     revocationCache = { ready, at: now };
     return ready;
   } catch (error) {
@@ -385,8 +469,9 @@ export async function backfillPublicRefs(
   { cursor, limit, area, onlyMissing }: BackfillOptions
 ): Promise<BackfillResult> {
   const db = env.CONTENT_DB;
-  await assertRevocation(db);
-  const parsed = cursor ? CURSOR.exec(cursor) : null;
+  // 清單剛清空時，已處理過的批次也沒了，從頭開始
+  const reset = await ensureTrust(db);
+  const parsed = !reset && cursor ? CURSOR.exec(cursor) : null;
   const started = parsed ? Number(parsed[1]) : await generation(db);
   const missing = parsed ? parsed[2] === '1' : onlyMissing;
   const after = parsed ? parsed[3] : '';

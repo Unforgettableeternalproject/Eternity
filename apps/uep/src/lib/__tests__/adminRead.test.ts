@@ -6,7 +6,7 @@ import {
   loadAdminEditPage,
   NON_ADMIN_VIEW_ERROR,
   readLatestMetadata,
-  REDACTED_STUB_ERROR,
+  REDACTED_SAVE_ERROR,
   redactedSaveBlock,
 } from '../adminPageRead';
 
@@ -58,7 +58,7 @@ describe('存檔前重讀 metadata', () => {
       '/x',
       respond({ ok: true, viewer: 'guest', data: { metadata: {} } })
     );
-    expect(redactedSaveBlock({}, latest)).toBe(REDACTED_STUB_ERROR);
+    expect(redactedSaveBlock({}, latest)).toBe(REDACTED_SAVE_ERROR);
   });
 
   it('管理員視圖照常交出 metadata', async () => {

@@ -15,6 +15,13 @@ export const ADMIN_JWT_COOKIE = 'uep-admin-jwt';
 export const REDACTED_STUB_ERROR =
   '讀取到受保護的存根資料，請重新登入後再開啟編輯器';
 
+/**
+ * 編輯中途憑證失效：內容還在編輯器裡，重新整理就沒了。用登出頁登入，避免
+ * 失效的 cookie 讓登入頁直接跳走。
+ */
+export const REDACTED_SAVE_ERROR =
+  '管理員憑證已失效，這次沒有儲存。請不要重新整理這一頁：另開分頁到 /admin/logout 重新登入，再回到這裡按儲存';
+
 /** 管理員 JWT → Authorization header；沒有 JWT 回空物件 */
 export function adminAuthHeaders(
   jwt: string | null | undefined
@@ -34,16 +41,15 @@ export function isRedactedMetadata(meta: unknown): boolean {
 
 /**
  * 存檔前的存根檢查：開頁時的 metadata 或存檔前重讀的 metadata 任一為存根，
- * 回傳錯誤訊息並擋下存檔；兩者皆非存根回 null。
+ * 回傳錯誤訊息並擋下存檔；兩者皆非存根回 null。開頁時就是存根的話編輯器裡
+ * 沒有可信的內容，只能重開。
  */
 export function redactedSaveBlock(
   initialMetadata: unknown,
   latestMetadata: unknown
 ): string | null {
-  return isRedactedMetadata(initialMetadata) ||
-    isRedactedMetadata(latestMetadata)
-    ? REDACTED_STUB_ERROR
-    : null;
+  if (isRedactedMetadata(initialMetadata)) return REDACTED_STUB_ERROR;
+  return isRedactedMetadata(latestMetadata) ? REDACTED_SAVE_ERROR : null;
 }
 
 export const NON_ADMIN_VIEW_ERROR =
