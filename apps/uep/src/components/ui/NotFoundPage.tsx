@@ -20,14 +20,20 @@ import {
 } from '../../scripts/content-protection';
 
 export default function NotFoundPage() {
-  const [variant, setVariant] = useState<'text' | 'art'>('text');
+  const [rolled, setRolled] = useState<'text' | 'art' | null>(null);
+  const variant = rolled ?? 'text';
 
   useEffect(() => {
-    setVariant(rollProtectionVariant() === 'art' ? 'art' : 'text');
+    setRolled(rollProtectionVariant() === 'art' ? 'art' : 'text');
   }, []);
 
   return (
-    <div className="uep-nf" data-variant={variant}>
+    // data-settled：擲骰完成後才出現，此後 data-variant 不再變動
+    <div
+      className="uep-nf"
+      data-variant={variant}
+      data-settled={rolled === null ? undefined : true}
+    >
       <div className="uep-nf__plate">
         {variant === 'art' ? (
           <div className="uep-nf__art" aria-hidden="true">
