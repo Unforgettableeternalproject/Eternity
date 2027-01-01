@@ -1559,7 +1559,7 @@ export default function HistoryReader() {
                 <LoginMask
                   variant="row"
                   className="history-tree-mask"
-                  style={{ marginLeft: `${Math.min(depth, 5) * 10}px` }}
+                  style={{ paddingLeft: `${Math.min(depth, 5) * 10 + 8}px` }}
                 />
               </div>
               {hasChildren && (

@@ -1707,3 +1707,54 @@
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* ═══ 訪客遮罩 ═══ */
+/* 分類清單：首欄與留白比照 .echoes-subcat-card（左側含色條寬度） */
+.echoes-subcat-list .uep-login-mask--row,
+.echoes-child-list .uep-login-mask--row {
+  gap: 14px;
+  min-height: 60px;
+  padding: 16px 19px 16px 21px;
+}
+
+.echoes-subcat-list .uep-login-mask__seal,
+.echoes-child-list .uep-login-mask__seal {
+  flex: 0 0 30px;
+  justify-content: flex-start;
+}
+
+.echoes-subcat-list .uep-login-mask--row:hover,
+.echoes-child-list .uep-login-mask--row:hover,
+.echoes-subcat-list .uep-login-mask--row:focus-visible,
+.echoes-child-list .uep-login-mask--row:focus-visible {
+  background: var(--bg-soft);
+}
+
+/* 播放清單：比照 .echoes-playlist-item */
+.echoes-playlist .uep-login-mask--row {
+  gap: 12px;
+  padding: 14px 16px;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+}
+
+.echoes-playlist .uep-login-mask__seal {
+  flex: 0 0 32px;
+  justify-content: flex-start;
+}
+
+.echoes-playlist .uep-login-mask--row:hover,
+.echoes-playlist .uep-login-mask--row:focus-visible {
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+}
+
+.echoes-playlist .uep-login-mask--row:focus-visible {
+  outline-offset: -2px;
+}
+
+/* 整頁佔位：與內文欄同寬，不貼齊視窗邊緣 */
+.echoes-page-transition > .uep-login-mask.uep-login-mask--card {
+  width: min(808px, calc(100% - 32px));
+  min-height: 12rem;
+  margin: 48px auto;
+}

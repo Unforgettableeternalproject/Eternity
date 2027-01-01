@@ -1,8 +1,9 @@
 /**
  * 訪客遮罩：非公開項目的呈現
  *
- * 表達的是「需要登入」，刻意與進度鎖（模糊標題、🔒、迷霧）不同：虛線框、
- * 斜紋底與鑰匙圖示，且可以點擊（開啟登入視窗）。存根沒有標題與 slug，
+ * 呈現為「目錄上存在、但被封存的條目」：列狀是鑰匙、代替標題的虛線與
+ * 「登入後閱讀」標註；卡片是細框中央的鑰匙印記。刻意與進度鎖（模糊標題、
+ * 🔒、迷霧）不同，且可以點擊（開啟登入視窗）。存根沒有標題與 slug，
  * 因此這裡不顯示任何來自資料的文字。
  */
 
@@ -16,8 +17,8 @@ export function LoginMaskGlyph() {
     <svg
       className="uep-login-mask__glyph"
       viewBox="0 0 24 24"
-      width="16"
-      height="16"
+      width="14"
+      height="14"
       fill="none"
       stroke="currentColor"
       strokeWidth="1.6"
@@ -70,8 +71,11 @@ export default function LoginMask({
         requestLogin({ returnTo });
       }}
     >
-      <LoginMaskGlyph />
-      <span className="uep-login-mask__text">需要登入</span>
+      <span className="uep-login-mask__seal">
+        <LoginMaskGlyph />
+      </span>
+      <span className="uep-login-mask__rule" aria-hidden="true" />
+      <span className="uep-login-mask__text">登入後閱讀</span>
     </button>
   );
 }

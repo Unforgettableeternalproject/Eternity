@@ -2115,3 +2115,15 @@
     display: none;
   }
 }
+
+/* ═══ 訪客遮罩 ═══ */
+/* 房間節點：與相鄰節點同留白，不做 hover 放大 */
+.sto-room-nodes .uep-login-mask.sto-room-node {
+  position: relative;
+  z-index: 1;
+  padding: 20px 16px;
+}
+
+.sto-room-nodes .uep-login-mask.sto-room-node:hover {
+  transform: none;
+}
