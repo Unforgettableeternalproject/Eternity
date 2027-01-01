@@ -253,28 +253,50 @@ describe('效能與取消', () => {
         `<p>${tag}${i}：${'這是用來測試配對效能的一段很長的中文內容文字。'.repeat(14)}${i}</p>`
     ).join('');
 
-  it('200×200 個各 300 字的刪／增配對：主執行緒定期讓出，單次同步區段不長', async () => {
+  it('200×200 個各 300 字的刪／增配對：定期讓出主執行緒，bigram 每區塊只算一次', async () => {
+    const before = big('甲');
+    const after = big('乙');
+    const blocks = [...tokenizeBlocks(before), ...tokenizeBlocks(after)];
+    const texts = new Set(blocks.map((b) => b.text));
+
+    // 假時鐘：每讀一次前進 1ms，讓出次數只取決於檢查點數，與機器負載無關
+    let clock = 0;
+    const nowSpy = vi
+      .spyOn(performance, 'now')
+      .mockImplementation(() => ++clock);
+    // 建立 bigram 時會對區塊文字做一次 replace(/\s+/g)，以此計算建立次數
+    const replaceSpy = vi.spyOn(String.prototype, 'replace');
+
     let yields = 0;
-    let maxGap = 0;
-    let last = performance.now();
-    const timer = setInterval(() => {
-      const t = performance.now();
-      maxGap = Math.max(maxGap, t - last);
-      last = t;
-    }, 1);
-    const start = performance.now();
-    const r = await diffHtmlBlocks(big('甲'), big('乙'), {
-      sliceMs: 8,
-      onYield: () => yields++,
-    });
-    const total = performance.now() - start;
-    clearInterval(timer);
-    expect(r.length).toBeGreaterThan(0);
-    // 快取 bigram 後整體應遠低於舊版的約 1.6s
-    expect(total).toBeLessThan(1500);
-    // 單次同步區段（以 1ms 計時器的最大間隔估計）不應長到阻塞輸入
-    expect(maxGap).toBeLessThan(300);
-    expect(yields).toBeGreaterThanOrEqual(0);
+    let macrotasks = 0;
+    try {
+      const r = await diffHtmlBlocks(before, after, {
+        sliceMs: 8,
+        onYield: () => {
+          yields++;
+          setTimeout(() => macrotasks++, 0);
+        },
+      });
+      const gramBuilds = replaceSpy.mock.calls.filter(
+        ([pattern], i) =>
+          String(pattern) === String(/\s+/g) &&
+          texts.has(String(replaceSpy.mock.contexts[i]))
+      ).length;
+
+      // 200 組全部配對成功，下面的次數才有意義
+      expect(summarizeBlockDiff(r).modified).toBe(200);
+      // 配對與詞級標記各 200 個檢查點，每 8 個至少讓出一次
+      expect(yields).toBeGreaterThanOrEqual(400 / 8);
+      expect(yields).toBeLessThan(400);
+      // 每次讓出都是真正的巨任務，其他排程工作得以執行
+      expect(macrotasks).toBe(yields);
+      // 下限避免計數落空後斷言失去意義
+      expect(gramBuilds).toBeGreaterThan(0);
+      expect(gramBuilds).toBeLessThanOrEqual(blocks.length);
+    } finally {
+      nowSpy.mockRestore();
+      replaceSpy.mockRestore();
+    }
   });
 
   it('sliceMs 很小時一定讓出', async () => {
