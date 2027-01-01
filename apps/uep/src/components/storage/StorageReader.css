@@ -2117,11 +2117,20 @@
 }
 
 /* ═══ 訪客遮罩 ═══ */
-/* 房間節點：與相鄰節點同留白，不做 hover 放大 */
+/* 房間節點：比照相鄰節點不加框線與底色、同留白與間距，不做 hover 放大 */
 .sto-room-nodes .uep-login-mask.sto-room-node {
   position: relative;
   z-index: 1;
+  gap: 8px;
   padding: 20px 16px;
+  border: 0;
+  background: transparent;
+}
+
+/* 印記與相鄰節點的圖示同尺寸 */
+.sto-room-nodes .uep-login-mask.sto-room-node .uep-login-mask__seal {
+  width: 52px;
+  height: 52px;
 }
 
 .sto-room-nodes .uep-login-mask.sto-room-node:hover {

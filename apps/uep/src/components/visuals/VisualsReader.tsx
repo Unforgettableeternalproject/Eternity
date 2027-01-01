@@ -1354,7 +1354,7 @@ function VisualsReaderInner() {
           <h2>{activeDivision.label}</h2>
         </div>
         <div className="visuals-division-stats">
-          {subcats.length} subcategories
+          {subcats.filter((c) => !isLoginMask(c)).length} subcategories
         </div>
         <div className="visuals-gradient-divider" />
 
@@ -1658,6 +1658,11 @@ function VisualsReaderInner() {
     const currentGroup = groupList[safeGroupIdx] || '全部';
     const currentGalleries = groupMap.get(currentGroup) || galleries;
     const maxIdx = Math.max(0, groupList.length - 1);
+    // 只有遮罩的分組仍可翻到，但不計入分組數與頁碼
+    const readableGroups = groupList.filter((name) =>
+      groupMap.get(name)?.some((g) => !isLoginMask(g))
+    );
+    const readableGroupIdx = readableGroups.indexOf(currentGroup);
 
     // 空狀態以整個子分類為範圍（不是當前分組），且傳未過濾的 gallery，
     // 讓 hidden / draft 依統一語意算作「不存在」
@@ -1687,7 +1692,8 @@ function VisualsReaderInner() {
 
         <h2 className="visuals-subcat-title">{subcatNode.title}</h2>
         <div className="visuals-subcat-meta">
-          {galleries.length} galleries · {groupList.length} groups
+          {galleries.filter((g) => !isLoginMask(g)).length} galleries ·{' '}
+          {readableGroups.length} groups
         </div>
         <div className="visuals-gradient-divider" />
 
@@ -1717,8 +1723,8 @@ function VisualsReaderInner() {
               <div className="visuals-viewer-label">
                 <div className="visuals-viewer-group-name">{currentGroup}</div>
                 <div className="visuals-viewer-group-counter">
-                  {groupList.length > 0
-                    ? `${safeGroupIdx + 1} / ${groupList.length}`
+                  {readableGroupIdx >= 0
+                    ? `${readableGroupIdx + 1} / ${readableGroups.length}`
                     : '—'}
                 </div>
               </div>

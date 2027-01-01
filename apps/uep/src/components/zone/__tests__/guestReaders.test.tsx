@@ -483,3 +483,401 @@ describe('訪客視圖：History', () => {
     expect(screen.queryByText('可讀的內文')).toBeNull();
   });
 });
+
+describe('遮罩不算進數量與序號', () => {
+  const texts = (root: Element, selector: string) =>
+    Array.from(root.querySelectorAll(selector), (el) =>
+      (el.textContent ?? '').replace(/\s+/g, ' ').trim()
+    );
+
+  const song = (id: string) => node(id, 'song');
+  const category = (id: string, children: Node[] = []) =>
+    node(id, 'subcategory', { children });
+
+  /** 掛上樣本樹；沒有遮罩時等同登入讀者看到的樹 */
+  const echoesTree = (children: Node[]) => [
+    node('echoes/plaza', 'page', {
+      children: [node('echoes/areas', 'cluster', { children })],
+    }),
+  ];
+
+  async function renderEchoesCluster(children: Node[]) {
+    window.history.replaceState(null, '', '/echoes?cluster=areas');
+    mockApi({ '/echoes/tree': echoesTree(children) });
+    const { container } = render(<EchoesReader />);
+    await waitFor(() =>
+      expect(
+        container.querySelector('.echoes-subcat-list')?.children.length
+      ).toBeGreaterThan(0)
+    );
+    return container;
+  }
+
+  async function renderEchoesSongs(children: Node[]) {
+    window.history.replaceState(null, '', '/echoes?page=areas%2Fcat');
+    mockApi({
+      '/echoes/tree': echoesTree([category('echoes/areas/cat', children)]),
+      '/content/echoes/areas/cat': {
+        ...category('echoes/areas/cat'),
+        content: [],
+      },
+    });
+    const { container } = render(<EchoesReader />);
+    await waitFor(() =>
+      expect(container.querySelector('.echoes-playlist')).toBeTruthy()
+    );
+    return container;
+  }
+
+  it('Echoes 集群頁：分類數、歌曲數與序號只算讀得到的', async () => {
+    const container = await renderEchoesCluster([
+      stub('masked-1', 'subcategory'),
+      category('echoes/areas/a', [song('echoes/areas/a/s')]),
+      stub('masked-2', 'subcategory', [song('echoes/areas/hidden/s')]),
+      category('echoes/areas/b'),
+    ]);
+    // 遮罩容器本身不算分類，底下公開的歌曲讀得到所以照算
+    expect(texts(container, '.echoes-cluster-subtitle')).toEqual([
+      '2 categories · 2 echoes',
+    ]);
+    expect(texts(container, '.echoes-subcat-num')).toEqual(['01.', '02.']);
+  });
+
+  it('Echoes 集群頁：只有遮罩時是 0', async () => {
+    const container = await renderEchoesCluster([
+      stub('masked-1', 'subcategory'),
+    ]);
+    expect(texts(container, '.echoes-cluster-subtitle')).toEqual([
+      '0 categories · 0 echoes',
+    ]);
+  });
+
+  it('Echoes 歌單：歌曲數與序號跳過遮罩', async () => {
+    const container = await renderEchoesSongs([
+      stub('masked-1', 'song'),
+      song('echoes/areas/cat/a'),
+      stub('masked-2', 'song'),
+      song('echoes/areas/cat/b'),
+    ]);
+    expect(texts(container, '.echoes-playlist-header')).toEqual(['♪ 2 echoes']);
+    expect(texts(container, '.echoes-playlist-num')).toEqual(['01', '02']);
+    expect(masks()).toHaveLength(2);
+  });
+
+  it('Echoes 歌單：只有遮罩時是 0', async () => {
+    const container = await renderEchoesSongs([stub('masked-1', 'song')]);
+    expect(texts(container, '.echoes-playlist-header')).toEqual(['♪ 0 echoes']);
+    expect(texts(container, '.echoes-playlist-num')).toEqual([]);
+  });
+
+  it('Echoes：沒有遮罩的樹照原樣計數與編號', async () => {
+    window.localStorage.removeItem(RESTRICTION_STORAGE_KEY);
+    const cluster = await renderEchoesCluster([
+      category('echoes/areas/a', [song('echoes/areas/a/s')]),
+      category('echoes/areas/b', [song('echoes/areas/b/s')]),
+    ]);
+    expect(texts(cluster, '.echoes-cluster-subtitle')).toEqual([
+      '2 categories · 2 echoes',
+    ]);
+    expect(texts(cluster, '.echoes-subcat-num')).toEqual(['01.', '02.']);
+    cleanup();
+    const list = await renderEchoesSongs([
+      song('echoes/areas/cat/a'),
+      song('echoes/areas/cat/b'),
+    ]);
+    expect(texts(list, '.echoes-playlist-header')).toEqual(['♪ 2 echoes']);
+    expect(texts(list, '.echoes-playlist-num')).toEqual(['01', '02']);
+  });
+
+  const stuff = (id: string, sortOrder: number) =>
+    node(id, 'stuff', { sortOrder });
+  const maskedStuff = (id: string, sortOrder: number) => ({
+    ...stub(id, 'stuff'),
+    sortOrder,
+  });
+  const storageTree = (slug: string, children: Node[]) => [
+    node('storage/homepage', 'homepage', {
+      children: [node(`storage/${slug}`, 'clearing', { children })],
+    }),
+  ];
+
+  async function renderClearing(slug: string, children: Node[]) {
+    window.history.replaceState(null, '', `/storage?clearing=${slug}`);
+    mockApi({ '/storage/tree': storageTree(slug, children) });
+    const { container } = render(<StorageReader />);
+    await waitFor(() =>
+      expect(
+        container.querySelector(
+          '.sto-crate-card, .sto-folder-card, .uep-login-mask'
+        )
+      ).toBeTruthy()
+    );
+    return container;
+  }
+
+  async function renderRoomMap(children: Node[]) {
+    window.history.replaceState(null, '', '/storage');
+    mockApi({
+      '/storage/tree': storageTree('boxes', children),
+      '/content/storage/homepage': {
+        content: [
+          {
+            id: 'map',
+            type: 'storage-room-map',
+            content: JSON.stringify({
+              areas: [{ slug: 'boxes', name: '箱子', icon: '◰' }],
+            }),
+          },
+        ],
+      },
+    });
+    const { container } = render(<StorageReader />);
+    await waitFor(() =>
+      expect(container.querySelector('.sto-room-node-count')).toBeTruthy()
+    );
+    return container;
+  }
+
+  const entriesTotal = (container: HTMLElement) =>
+    /\d+\/\d+ entries/.exec(container.textContent ?? '')?.[0];
+
+  const mixed = () => [
+    maskedStuff('masked-1', 0),
+    stuff('storage/x/a', 1),
+    maskedStuff('masked-2', 2),
+    stuff('storage/x/b', 3),
+  ];
+
+  it('Storage 房間圖：數量只算讀得到的', async () => {
+    const container = await renderRoomMap(mixed());
+    expect(texts(container, '.sto-room-node-count')).toEqual(['2/2']);
+  });
+
+  it('Storage 房間圖：只有遮罩時是 0/0', async () => {
+    const container = await renderRoomMap([maskedStuff('masked-1', 0)]);
+    expect(texts(container, '.sto-room-node-count')).toEqual(['0/0']);
+  });
+
+  it('Storage 紙箱：總數與 EP 序號跳過遮罩', async () => {
+    const container = await renderClearing('boxes', mixed());
+    expect(entriesTotal(container)).toBe('2/2 entries');
+    expect(texts(container, '.sto-crate-label')).toEqual([
+      'EP · 01',
+      'EP · 02',
+    ]);
+    expect(masks()).toHaveLength(2);
+  });
+
+  it('Storage 字條：FILE 與 # 序號跳過遮罩', async () => {
+    const container = await renderClearing('extras', mixed());
+    expect(entriesTotal(container)).toBe('2/2 entries');
+    expect(texts(container, '.sto-folder-tab-label')).toEqual([
+      'FILE 01',
+      'FILE 02',
+    ]);
+    expect(texts(container, '.sto-folder-num')).toEqual(['#01', '#02']);
+  });
+
+  it('Storage：只有遮罩時總數是 0', async () => {
+    const container = await renderClearing('boxes', [
+      maskedStuff('masked-1', 0),
+    ]);
+    expect(entriesTotal(container)).toBe('0/0 entries');
+    expect(texts(container, '.sto-crate-label')).toEqual([]);
+  });
+
+  it('Storage：沒有遮罩的樹照原樣計數與編號', async () => {
+    window.localStorage.removeItem(RESTRICTION_STORAGE_KEY);
+    const container = await renderClearing('extras', [
+      stuff('storage/x/a', 0),
+      stuff('storage/x/b', 1),
+    ]);
+    expect(entriesTotal(container)).toBe('2/2 entries');
+    expect(texts(container, '.sto-folder-num')).toEqual(['#01', '#02']);
+    cleanup();
+    const map = await renderRoomMap([
+      stuff('storage/boxes/a', 0),
+      stuff('storage/boxes/b', 1),
+    ]);
+    expect(texts(map, '.sto-room-node-count')).toEqual(['2/2']);
+  });
+
+  it('Storage：靜態封存的條目仍佔序號', async () => {
+    const container = await renderClearing('boxes', [
+      stuff('storage/x/a', 0),
+      maskedStuff('masked-1', 1),
+      { ...stuff('storage/x/b', 2), metadata: { locked: true } },
+      stuff('storage/x/c', 3),
+    ]);
+    expect(entriesTotal(container)).toBe('2/3 entries');
+    expect(texts(container, '.sto-crate-label')).toEqual([
+      'EP · 01',
+      'EP · 03',
+    ]);
+  });
+
+  const gallery = (id: string, group?: string) =>
+    node(id, 'gallery', { metadata: group ? { group } : {} });
+  const visualsTree = (subcats: Node[]) => [
+    node('visuals/profiles', 'division', { children: subcats }),
+  ];
+
+  async function renderDivision(subcats: Node[]) {
+    window.history.replaceState(null, '', '/visuals?division=profiles');
+    mockApi({ '/visuals/tree': visualsTree(subcats) });
+    const { container } = render(<VisualsReader />);
+    await waitFor(() =>
+      expect(
+        container.querySelector('.visuals-division-stats')?.textContent
+      ).toBeTruthy()
+    );
+    await waitFor(() => expect(screen.queryByText('尚無子分類')).toBeNull());
+    return container;
+  }
+
+  async function renderGalleries(galleries: Node[], query = '') {
+    window.history.replaceState(
+      null,
+      '',
+      `/visuals?subcat=profiles%2Fpeople${query}`
+    );
+    mockApi({
+      '/visuals/tree': visualsTree([
+        node('visuals/profiles/people', 'subcategory', {
+          children: galleries,
+        }),
+      ]),
+    });
+    const { container } = render(<VisualsReader />);
+    await waitFor(() =>
+      expect(container.querySelector('.visuals-subcat-meta')).toBeTruthy()
+    );
+    return container;
+  }
+
+  it('Visuals 分館：子分類數不含遮罩', async () => {
+    const container = await renderDivision([
+      node('visuals/profiles/people', 'subcategory'),
+      stub('masked-1', 'subcategory'),
+    ]);
+    expect(texts(container, '.visuals-division-stats')).toEqual([
+      '1 subcategories',
+    ]);
+  });
+
+  it('Visuals 子分類：畫廊數、分組數與頁碼不含遮罩', async () => {
+    const container = await renderGalleries([
+      gallery('visuals/profiles/people/a', '甲'),
+      stub('masked-1', 'gallery'),
+    ]);
+    expect(texts(container, '.visuals-subcat-meta')).toEqual([
+      '1 galleries · 1 groups',
+    ]);
+    expect(texts(container, '.visuals-viewer-group-counter')).toEqual([
+      '1 / 1',
+    ]);
+  });
+
+  it('Visuals 子分類：只有遮罩時是 0 且沒有頁碼', async () => {
+    const container = await renderGalleries([stub('masked-1', 'gallery')]);
+    expect(texts(container, '.visuals-subcat-meta')).toEqual([
+      '0 galleries · 0 groups',
+    ]);
+    expect(texts(container, '.visuals-viewer-group-counter')).toEqual(['—']);
+    expect(masks()).toHaveLength(1);
+  });
+
+  it('Visuals：沒有遮罩的樹照原樣計數', async () => {
+    window.localStorage.removeItem(RESTRICTION_STORAGE_KEY);
+    const division = await renderDivision([
+      node('visuals/profiles/people', 'subcategory'),
+      node('visuals/profiles/places', 'subcategory'),
+    ]);
+    expect(texts(division, '.visuals-division-stats')).toEqual([
+      '2 subcategories',
+    ]);
+    cleanup();
+    const subcat = await renderGalleries([
+      gallery('visuals/profiles/people/a', '甲'),
+      gallery('visuals/profiles/people/b', '乙'),
+    ]);
+    expect(texts(subcat, '.visuals-subcat-meta')).toEqual([
+      '2 galleries · 2 groups',
+    ]);
+    expect(texts(subcat, '.visuals-viewer-group-counter')).toEqual(['1 / 2']);
+  });
+
+  const conceptType = (id: string) => node(id, 'type');
+
+  async function renderConceptsStack(children: Node[]) {
+    window.history.replaceState(null, '', '/concepts?stack=server%2Frecords');
+    mockApi({
+      '/concepts/tree': [
+        node('concepts/homepage', 'homepage', {
+          children: [node('concepts/server/records', 'stack', { children })],
+        }),
+      ],
+    });
+    const { container } = render(<ConceptsReader />);
+    await waitFor(() =>
+      expect(
+        container.querySelector('.conc-dir-row, .uep-login-mask')
+      ).toBeTruthy()
+    );
+    return container;
+  }
+
+  const conceptCounts = (container: HTMLElement) => [
+    ...texts(container, '.conc-stack-sync-badge'),
+    ...texts(container, '.conc-dir-bar span:last-child'),
+  ];
+
+  it('Concepts 目錄：數量與序號跳過遮罩', async () => {
+    const container = await renderConceptsStack([
+      stub('masked-1', 'type'),
+      conceptType('concepts/server/records/a'),
+      stub('masked-2', 'type'),
+      conceptType('concepts/server/records/b'),
+    ]);
+    expect(conceptCounts(container)).toEqual([
+      '2 types · sync ok',
+      '2 entries',
+    ]);
+    expect(texts(container, '.conc-dir-num')).toEqual(['01', '02']);
+    expect(masks()).toHaveLength(2);
+  });
+
+  it('Concepts 目錄：只有遮罩時是 0', async () => {
+    const container = await renderConceptsStack([stub('masked-1', 'type')]);
+    expect(conceptCounts(container)).toEqual([
+      '0 types · sync ok',
+      '0 entries',
+    ]);
+    expect(texts(container, '.conc-dir-num')).toEqual([]);
+  });
+
+  it('Concepts：沒有遮罩的樹照原樣計數與編號', async () => {
+    window.localStorage.removeItem(RESTRICTION_STORAGE_KEY);
+    const container = await renderConceptsStack([
+      conceptType('concepts/server/records/a'),
+      conceptType('concepts/server/records/b'),
+    ]);
+    expect(conceptCounts(container)).toEqual([
+      '2 types · sync ok',
+      '2 entries',
+    ]);
+    expect(texts(container, '.conc-dir-num')).toEqual(['01', '02']);
+  });
+
+  it('Concepts：靜態封存的列仍佔序號', async () => {
+    const container = await renderConceptsStack([
+      conceptType('concepts/server/records/a'),
+      stub('masked-1', 'type'),
+      {
+        ...conceptType('concepts/server/records/b'),
+        metadata: { locked: true },
+      },
+    ]);
+    expect(texts(container, '.conc-dir-num')).toEqual(['01', '02']);
+  });
+});

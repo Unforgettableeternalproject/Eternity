@@ -1756,6 +1756,11 @@ export default function ConceptsReader() {
       (child) => !isLocked(child, progress)
     );
 
+    const readableCount = visibleChildren.filter(
+      (child) => !isLoginMask(child)
+    ).length;
+    let rowNumber = 0;
+
     // 從 D1 載入的 stackPage 取得動態內容
     const stackTitle = stackPage?.title || stackDef.label;
     const stackDesc =
@@ -1780,7 +1785,7 @@ export default function ConceptsReader() {
           <h1 className="conc-stack-title">{stackTitle}</h1>
           <div className="conc-stack-sync-badge">
             <span className="conc-mod-dot sync" />
-            {visibleChildren.length} types · sync ok
+            {readableCount} types · sync ok
           </div>
         </div>
         <div className="conc-stack-path">
@@ -1824,7 +1829,7 @@ export default function ConceptsReader() {
           <div className="conc-dir-listing">
             <div className="conc-dir-bar">
               <span>$ ls ./{stackDef.slug.split('/').pop()} --long</span>
-              <span>{visibleChildren.length} entries</span>
+              <span>{readableCount} entries</span>
             </div>
             <div className="conc-dir-header-row">
               <span>#</span>
@@ -1837,6 +1842,7 @@ export default function ConceptsReader() {
               if (isLoginMask(child)) {
                 return <LoginMask key={child.id} variant="row" />;
               }
+              rowNumber += 1;
               const locked = isLocked(child);
               return (
                 <button
@@ -1845,7 +1851,7 @@ export default function ConceptsReader() {
                   onClick={() => !locked && navigateToPage(child.slug)}
                 >
                   <span className="conc-dir-num">
-                    {String(i + 1).padStart(2, '0')}
+                    {String(rowNumber).padStart(2, '0')}
                   </span>
                   <div className="conc-dir-name-cell">
                     <div className="conc-dir-name">{child.title}</div>

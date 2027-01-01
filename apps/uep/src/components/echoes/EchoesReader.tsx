@@ -1627,6 +1627,8 @@ function EchoesReaderInner() {
             (n) => isContentNodeViewable(n, progress, progressTree)
           );
 
+    let subcatNumber = 0;
+
     return (
       <section className="echoes-cluster-page">
         <div className="echoes-cluster-inner">
@@ -1649,7 +1651,8 @@ function EchoesReaderInner() {
             <h2>{cluster.label}</h2>
           </div>
           <div className="echoes-cluster-subtitle">
-            {subcatNodes.length} categories · {totalSongs} echoes
+            {subcatNodes.filter((n) => !isLoginMask(n)).length} categories ·{' '}
+            {totalSongs} echoes
           </div>
 
           {/* 漸層分隔線 */}
@@ -1692,7 +1695,7 @@ function EchoesReaderInner() {
             {/* 子分類卡片列表 — 從 tree 讀取 */}
             <div className="echoes-subcat-list">
               {clusterMasked && <LoginMask variant="row" />}
-              {subcatNodes.map((subcatNode, i) => {
+              {subcatNodes.map((subcatNode) => {
                 if (isLoginMask(subcatNode)) {
                   return renderMaskedGroup(subcatNode);
                 }
@@ -1707,6 +1710,7 @@ function EchoesReaderInner() {
                   progressTree
                 );
                 const inaccessible = subcatLocked;
+                subcatNumber += 1;
                 return (
                   <button
                     key={subcatNode.id}
@@ -1730,7 +1734,7 @@ function EchoesReaderInner() {
                       className="echoes-subcat-num"
                       style={{ color: cluster.color }}
                     >
-                      {String(i + 1).padStart(2, '0')}.
+                      {String(subcatNumber).padStart(2, '0')}.
                     </span>
                     <div className="echoes-subcat-info">
                       <div className="echoes-subcat-name">
@@ -1895,6 +1899,8 @@ function EchoesReaderInner() {
         )
       : null;
 
+    let songNumber = 0;
+
     return (
       <section className="echoes-content-page">
         <div className="echoes-content-inner">
@@ -1998,13 +2004,14 @@ function EchoesReaderInner() {
               <div className="echoes-playlist" {...entityDrag.handlers}>
                 <div className="echoes-playlist-header">
                   <span className="echoes-kicker" style={{ color }}>
-                    ♪ {directSongs.length} echoes
+                    ♪ {directSongs.filter((s) => !isLoginMask(s)).length} echoes
                   </span>
                 </div>
-                {directSongs.map((song, i) => {
+                {directSongs.map((song) => {
                   if (isLoginMask(song)) {
                     return <LoginMask key={song.id} variant="row" />;
                   }
+                  songNumber += 1;
                   const meta = song.metadata as Record<string, unknown>;
                   const sp = effectiveSongSpoiler(song, progress);
                   const subtitle = (meta?.subtitle as string) || '';
@@ -2040,7 +2047,7 @@ function EchoesReaderInner() {
                       }
                     >
                       <span className="echoes-playlist-num">
-                        {String(i + 1).padStart(2, '0')}
+                        {String(songNumber).padStart(2, '0')}
                       </span>
                       <div
                         className="echoes-playlist-info"

@@ -674,7 +674,9 @@ export default function StorageReader() {
                         progress
                       )
                     : [];
-                  const stuffCount = roomStuff.length;
+                  const stuffCount = roomStuff.filter(
+                    (c) => !isLoginMask(c)
+                  ).length;
                   // 目標房間不公開時 Worker 會清掉 slug
                   if (guest && !area.slug) {
                     return (
@@ -848,7 +850,7 @@ export default function StorageReader() {
         {/* 統計 */}
         <div className="sto-clearing-stats">
           {labelEn.toLowerCase()} · {entries.filter((e) => !isLocked(e)).length}
-          /{entries.length} entries
+          /{entries.filter((e) => !isLoginMask(e)).length} entries
         </div>
 
         <div className="sto-gradient-line" />
@@ -966,12 +968,14 @@ export default function StorageReader() {
 
   // ── Clearing 入口卡片：boxes（紙箱風格）───────────────────────────
   function renderBoxesEntries(entries: PageTreeNode[]) {
+    let number = 0;
     return (
       <div className="sto-crate-grid">
         {entries.map((entry, i) => {
           if (isLoginMask(entry)) {
             return <LoginMask key={entry.id} />;
           }
+          number += 1;
           const locked = isLocked(entry);
           const tilt = [-1.3, 0.8, -0.6, 1.4][i % 4];
           return (
@@ -988,7 +992,7 @@ export default function StorageReader() {
               />
               {!locked && (
                 <div className="sto-crate-label">
-                  EP · {String(i + 1).padStart(2, '0')}
+                  EP · {String(number).padStart(2, '0')}
                 </div>
               )}
               <div className="sto-crate-date">
@@ -1158,12 +1162,14 @@ export default function StorageReader() {
   // ── Clearing 入口卡片：extras（資料夾風格）─────────────────────────
   function renderExtrasEntries(entries: PageTreeNode[]) {
     const offsets = [-1.2, 0.6, -0.4, 1.1, -0.8];
+    let number = 0;
     return (
       <div className="sto-folder-stack">
         {entries.map((entry, i) => {
           if (isLoginMask(entry)) {
             return <LoginMask key={entry.id} />;
           }
+          number += 1;
           const locked = isLocked(entry);
           const tilt = offsets[i % offsets.length];
           return (
@@ -1178,13 +1184,13 @@ export default function StorageReader() {
                 <span className="sto-folder-tab-label">
                   {typeof entry.metadata?.mood === 'string'
                     ? entry.metadata.mood
-                    : `FILE ${String(i + 1).padStart(2, '0')}`}
+                    : `FILE ${String(number).padStart(2, '0')}`}
                 </span>
               </div>
               <div className="sto-folder-body">
                 <div className="sto-folder-header">
                   <span className="sto-folder-num">
-                    #{String(i + 1).padStart(2, '0')}
+                    #{String(number).padStart(2, '0')}
                   </span>
                   <span className="sto-folder-date">
                     {typeof entry.metadata?.date === 'string'
