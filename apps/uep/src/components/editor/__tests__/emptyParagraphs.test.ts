@@ -155,6 +155,20 @@ describe('htmlToMarkdown 的區塊斷段', () => {
     ['對話接段落', [A, uep('一'), B], '甲段\n\n一\n\n乙段\n'],
     ['連續對話', [uep('一'), uep('二'), B], '一\n\n二\n\n乙段\n'],
     ['圖片與對話相鄰', [IMG, uep('一'), IMG], `${image}\n\n一\n\n${image}\n`],
+    [
+      '音訊以標籤代表並自成一段',
+      [
+        A,
+        '<div data-role="audio-player" data-src="/a.mp3" data-label="雨聲"></div>',
+        B,
+      ],
+      '甲段\n\n🎵 雨聲\n\n乙段\n',
+    ],
+    [
+      '音訊沒有標籤時用預設字樣',
+      [A, '<div data-role="audio-player" data-src="/a.mp3"></div>', B],
+      '甲段\n\n🎵 音訊\n\n乙段\n',
+    ],
   ])('%s', (_name, blocks, expected) => {
     expect(exported(blocks)).toBe(expected);
   });
@@ -163,7 +177,6 @@ describe('htmlToMarkdown 的區塊斷段', () => {
     ['進度標記', '<div data-role="progress-marker"></div>'],
     ['回聲點', '<div data-role="echo-spot" data-spot-id="s1"></div>'],
     ['視覺線索', '<div data-role="visual-clue-start" data-clue-id="c1"></div>'],
-    ['音訊', '<div data-role="audio-player" data-src="/a.mp3"></div>'],
     ['表格', '<table><tbody><tr><td><p>格</p></td></tr></tbody></table>'],
   ])('%s前後的文字不相黏', (_name, block) => {
     expect(exported([A, block, B])).toMatch(/^甲段\n\n(格\n\n)?乙段\n$/);

@@ -388,15 +388,15 @@ export function htmlToMarkdown(html: string): string {
       case 'mark':
       case 'span':
         return inner;
-      case 'div':
+      case 'div': {
+        const role = el.getAttribute('data-role');
+        // 音訊節點沒有文字內容，以標籤代表
+        if (role === 'audio-player') {
+          return `🎵 ${el.getAttribute('data-label') || '音訊'}\n\n`;
+        }
         // 對話節點自成一段，其餘 div 只取內容
-        return el.getAttribute('data-role') === 'uep' && inner.trim()
-          ? inner + '\n\n'
-          : inner;
-
-      // 自訂 node：提取文字
-      case 'inline-audio':
-        return `🎵 ${el.getAttribute('label') || '音訊'}`;
+        return role === 'uep' && inner.trim() ? inner + '\n\n' : inner;
+      }
 
       default:
         return inner;
