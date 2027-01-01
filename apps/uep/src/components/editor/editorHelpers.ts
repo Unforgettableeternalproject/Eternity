@@ -380,18 +380,21 @@ export function htmlToMarkdown(html: string): string {
       case 'a':
         return `[${inner}](${el.getAttribute('href') || ''})`;
       case 'img':
-        return `![${el.getAttribute('alt') || ''}](${el.getAttribute('src') || ''})`;
+        // 圖片是區塊節點，自成一段
+        return `![${el.getAttribute('alt') || ''}](${el.getAttribute('src') || ''})\n\n`;
 
       // 格式標籤：保留文字，忽略格式
       case 'u':
       case 'mark':
       case 'span':
-      case 'div':
         return inner;
+      case 'div':
+        // 對話節點自成一段，其餘 div 只取內容
+        return el.getAttribute('data-role') === 'uep' && inner.trim()
+          ? inner + '\n\n'
+          : inner;
 
       // 自訂 node：提取文字
-      case 'uep-dialogue':
-        return inner.trim() ? inner + '\n\n' : '';
       case 'inline-audio':
         return `🎵 ${el.getAttribute('label') || '音訊'}`;
 
