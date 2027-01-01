@@ -389,6 +389,11 @@ export default function HistoryReader() {
    */
   const fogAppliesRef = useRef(false);
   fogAppliesRef.current = fogApplies;
+  /** 文章內容是否已在畫面上；載入佔位與書籤儀式頁的捲動尺寸不能拿來取樣 */
+  const articleReadyRef = useRef(false);
+  articleReadyRef.current = Boolean(
+    articleHtml && !contentLoading && !contentError && !bookmarkGateOpen
+  );
   const lastFogSampleAtRef = useRef(0);
   /**
    * 記憶體中的迷霧線累積值——速率積分的基準，**不能**用持久化的
@@ -411,6 +416,8 @@ export default function HistoryReader() {
       clearTimeout(fogCatchupTimerRef.current);
       fogCatchupTimerRef.current = null;
     }
+    // 必須在記錄取樣時間之前返回，否則進頁第一次不限速的額度會被耗掉
+    if (!articleReadyRef.current) return;
     const pageId = currentIdRef.current;
     const el = scrollRef.current;
     const now = performance.now();
