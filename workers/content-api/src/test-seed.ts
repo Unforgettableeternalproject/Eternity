@@ -201,6 +201,7 @@ const BUSINESS_TABLES = [
   'root_deleted_assets',
   'history_interlink_index',
   'interlink_keys',
+  'public_asset_refs',
   'uep_flags',
   // 版本歷史只清不種：各環境獨立，不從正式搬運（舊稿可能含未公開內容）
   'page_versions',
@@ -250,8 +251,8 @@ export async function resetAndSeedTestData(
           `INSERT INTO pages
            (id, area, title, slug, sort_order, content, source_file,
             base_content_hash, status, metadata, parent_id, depth, page_type,
-            created_at, updated_at, deleted_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+            created_at, updated_at, deleted_at, is_public)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
         )
         .bind(
           row.id,
@@ -269,7 +270,9 @@ export async function resetAndSeedTestData(
           row.page_type,
           row.created_at,
           row.updated_at,
-          null
+          null,
+          // 來源快照沒有此欄時視為非公開
+          row.is_public === 1 ? 1 : 0
         )
     );
   }

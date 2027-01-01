@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 
 import { deriveSongCategory } from './echoesCategory';
 import { formatInterlinkKey } from './editorHelpers';
+import { adminRead } from '../../lib/adminPageRead';
 
 export interface EchoSongChoice {
   id: string;
@@ -146,7 +147,7 @@ export default function EchoSongPicker({
     const controller = new AbortController();
     setLoading(true);
     setError('');
-    fetch(`${apiBase}/api/content/echoes/tree`, {
+    adminRead(`${apiBase}/api/content/echoes/tree`, {
       signal: controller.signal,
     })
       .then(async (response) => {

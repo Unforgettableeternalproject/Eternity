@@ -1782,3 +1782,50 @@
     text-shadow: 0 0 0 transparent;
   }
 }
+
+/* ═══ 訪客遮罩 ═══ */
+/* 欄位、留白與左框線比照 .history-tree-link，圖示欄與標題欄才會對齊 */
+.history-tree-row .history-tree-mask {
+  flex: 1;
+  min-width: 0;
+  width: auto;
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  gap: 8px;
+  border-left: 2px solid transparent;
+  border-radius: 0;
+  padding: 7px 10px 7px 8px;
+}
+
+.history-tree-mask .uep-login-mask__seal {
+  justify-self: start;
+}
+
+.history-tree-row .history-tree-mask:hover,
+.history-tree-row .history-tree-mask:focus-visible {
+  background: var(--history-tint);
+  border-left-color: var(--uep-mask-accent);
+}
+
+.history-tree-row .history-tree-mask:focus-visible {
+  outline-offset: -2px;
+}
+
+/* 時間軸：鑰匙落在節點欄 */
+.history-timeline-item .uep-login-mask {
+  gap: 1rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 0.4rem;
+}
+
+.history-timeline-item .uep-login-mask__seal {
+  flex: 0 0 1.8rem;
+}
+
+/* 拱門卡：保留拱形與拱心線，內容置中 */
+.history-arch-grid .uep-login-mask.history-arch-card {
+  justify-content: center;
+  min-height: 330px;
+  padding: 28px 20px;
+  border-radius: 150px 150px 4px 4px;
+}

@@ -6,6 +6,7 @@ import {
   TEST_MODE_COOKIE_NAME,
 } from '../../lib/apiBase';
 import { loginClientIpHeaders } from '../../lib/loginClientIp';
+import { safeAdminRedirect } from '../../lib/safeAdminRedirect';
 
 const JWT_COOKIE = 'root-admin-jwt';
 const ACTIVE_COOKIE = 'root-admin-active';
@@ -21,11 +22,6 @@ const apiBase =
     ? 'http://localhost:8788'
     : 'https://eternity-content-api.ptyc4076.workers.dev');
 
-function safeRedirect(url: string | null | undefined): string {
-  if (!url || !url.startsWith('/admin')) return '/admin';
-  return url;
-}
-
 // 已有合法 JWT → 直接跳轉
 const existingJwt = Astro.cookies.get(JWT_COOKIE);
 if (existingJwt?.value) {
@@ -39,7 +35,7 @@ if (Astro.request.method === 'POST') {
     const formData = await Astro.request.formData();
     const username = formData.get('username')?.toString() || '';
     const password = formData.get('password')?.toString() || '';
-    const redirectTo = safeRedirect(formData.get('redirect')?.toString());
+    const redirectTo = safeAdminRedirect(formData.get('redirect')?.toString());
 
     const res = await fetch(`${apiBase}/api/auth/login`, {
       method: 'POST',
@@ -82,7 +78,7 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const redirectTo = safeRedirect(Astro.url.searchParams.get('redirect'));
+const redirectTo = safeAdminRedirect(Astro.url.searchParams.get('redirect'));
 
 // middleware 被踢回來時的原因
 const reason = Astro.url.searchParams.get('reason');

@@ -36,6 +36,8 @@ export interface ConceptsRevision {
   id: string;
   /** 解鎖條件；null = 無條件（base revision） */
   gate: GateCondition | null;
+  /** 訪客來源頁：有填時，訪客是否套用本版本只看來源頁是否公開 */
+  sourcePageIds?: string[];
   /** 本 revision 對「前面所有已通過 revision 疊加結果」的 patch */
   patch: RevisionPatch;
 }
@@ -92,6 +94,8 @@ export interface WithRevision {
    * 該開關失去意義，舊資料殘留的 key 由 resolver 剝除。）
    */
   gate?: GateCondition | null;
+  /** 訪客來源頁：有填時，訪客是否看得到只看來源頁是否公開 */
+  sourcePageIds?: string[];
   /**
    * Revision 鏈（宣告順序 = 劇情揭露順序）。
    * 未定義或空陣列 = 內容不隨進度演進。

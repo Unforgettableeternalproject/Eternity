@@ -251,6 +251,20 @@ curl -s -o /dev/null -w '%{http_code}\n' \
 | 前端 | Cloudflare Pages dashboard 將前一次 deployment 設為 production |
 | D1 migration | **無自動回復**——這是 7-1 要求向後相容的理由。真的要退，只能手寫反向 SQL |
 
+#### 7-6 訪客限制
+
+首次上線順序：套用 migration → 部署 Worker → Pages（merge 到 main）→ 後台標好公開名單 → 啟用（會自動完整重建公開檔案清單，完成前訪客拿不到圖片與音檔）。
+
+之後的注意事項（清單不可信時，限制啟用中的訪客圖片與音檔一律 403）：
+
+- 重建 `pages` 或 `site_homepage` 表的 migration，必須一併重建六個觸發器（`0036_public_refs_invalidation.sql`，其中 `pages_public_refs_update` 以 `0037_public_refs_entrance_pages.sql` 的定義為準）與其後的 `public_refs_epoch`；套用後若限制已啟用，到後台「公開設定」完整重建清單。
+- `pages` 新增會影響訪客可見性的欄位時，另開 migration 重建 `pages_public_refs_update`（`UPDATE OF` 清單與 `WHEN` 條件都要加），再重建 `public_refs_epoch`。直接改已套用的 0036、0037 不會生效。
+- 恆公開頁面（不受公開名單影響）：各區的 `homepage`、`history/passage`（三向通道）、`echoes/plaza`（空白廣場）、`storage/changelog` 與其下的公告。只含這些頁面本身，入口底下的子頁照常判定。規則在 `viewer-access.ts` 的 `isAlwaysPublic` 與 `ALWAYS_PUBLIC_SQL`；History 的恆公開頁另要列進觸發器的例外清單與 `public-refs.ts` 的 `REQUIRED_SQL`。
+- 0037 重建 `pages_public_refs_update` 與起算表。test、正式都要先套 migration 再部署 Worker：新 Worker 遇到舊觸發器會判定機制不完整。套用時限制若已啟用，訪客圖片與音檔會一律 403，直到後台完整重建清單；完整重建要等新 Worker 部署之後再做，舊 Worker 依舊規則建出的清單不含兩個入口頁的檔案。
+- 修復腳本不會留下 migration 紀錄：先跑過修復腳本的資料庫，之後 `db:migrate` 仍會再套一次 0037，套完要再完整重建一次。
+- 資料庫任何形式的還原、匯出再匯入之後，跑修復腳本並完整重建清單。
+- 修復腳本：`pnpm act db:repair-public-refs:local`／`:test`／`:remote`。
+
 ### 階段 8：合併到 main
 
 Worker 與 D1 就緒、smoke 通過後：

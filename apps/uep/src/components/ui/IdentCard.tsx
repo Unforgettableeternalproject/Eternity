@@ -20,6 +20,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { getReaderAuth, useReaderAuth } from '../../auth';
+import { useRestrictionOn } from '../../lib/useGuestView';
+import { markNavigatingAway } from '../../lib/viewerState';
 /* islands 相依走子路徑而非 barrel：barrel 會一併拉進 islandRuntime 的
    模組載入副作用（它在載入當下就讀 readerAuth） */
 import IslandSettingsPanel from '../../islands/IslandSettingsPanel';
@@ -113,6 +115,7 @@ const TEAR_MAX_PX = 140;
 
 export default function IdentCard() {
   const session = useReaderAuth();
+  const restrictionOn = useRestrictionOn();
   // 未登入時識別證整個 return null，樣式一併省下（訪客首屏不必付這 14KB）
   useDeferredStyle('ident-card', identCardCss, Boolean(session));
   const progress = useProgress();
@@ -343,7 +346,9 @@ export default function IdentCard() {
     }
 
     const ok = await mgr.confirm(
-      '要把識別證從吊繩上撕下嗎？闔上這份記錄後，你的足跡會留在此地，但不會跟你走。',
+      restrictionOn
+        ? '要把識別證從吊繩上撕下嗎？闔上這份記錄後，訪客不保存足跡，部分內容需登入才能閱讀。'
+        : '要把識別證從吊繩上撕下嗎？闔上這份記錄後，你的足跡會留在此地，但不會跟你走。',
       {
         title: '闔上記錄',
         confirmText: '撕下（登出）',
@@ -356,6 +361,7 @@ export default function IdentCard() {
     rootRef.current?.classList.add('is-torn');
     const alias = session?.alias ?? '';
     await new Promise((r) => setTimeout(r, 550));
+    markNavigatingAway();
     await getReaderAuth().logout();
     /* 登出儀式（S7 驗收 #14）：鏡射登入的 pending 模式——
        種 flag + 導向主頁，GlobalWelcomeHost 在主頁播放登出變體

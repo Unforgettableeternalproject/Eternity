@@ -1,4 +1,7 @@
 /* global AbortSignal */
+
+import { contentFetch } from './contentFetch';
+
 /**
  * 劇情點名稱的批次查詢與快取（S10-3b T-B7-1）
  *
@@ -83,7 +86,7 @@ async function fetchBatch(
   signal?: AbortSignal
 ): Promise<void> {
   try {
-    const res = await fetch(
+    const res = await contentFetch(
       `${apiBase}/api/interlink/keys/public?keyType=story&keys=${encodeURIComponent(
         batch.join(',')
       )}`,

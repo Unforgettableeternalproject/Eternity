@@ -53,6 +53,7 @@ const updateBody = {
 describe('isLobbyRouteAllowed', () => {
   it.each([
     ['GET', '/api/health'],
+    ['GET', '/api/media-token'],
     ['GET', '/api/root/updates'],
     ['PUT', '/api/root/updates/lobby-1'],
     ['HEAD', '/api/root/projects'],

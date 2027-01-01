@@ -30,6 +30,12 @@ import {
   createInitialState,
 } from './types';
 import { getSetting } from '../lib/uepSettings';
+import {
+  hasReaderSession,
+  isGuestView,
+  recordFirstVisit,
+  VIEWER_CHANGE_EVENT,
+} from '../lib/viewerState';
 
 /** 進度變更事件名稱（CustomEvent<ProgressChangeDetail>） */
 export const PROGRESS_CHANGE_EVENT = 'uep:progress-change';
@@ -125,11 +131,15 @@ function nowWithLocalOffset(): string {
 /** 初始化：同步從 localStorage 讀取，避免 first paint 閃爍 */
 function bootstrap(): ProgressState {
   if (typeof window === 'undefined') return createInitialState();
+  // 訪客視圖不讀本機足跡；要不要刪由限制狀態的確認決定
+  if (isGuestView()) return createInitialState();
   const local = new LocalStorageAdapter().loadSync();
   return local ?? createInitialState();
 }
 
 function persist(): void {
+  if (isGuestView()) return;
+  recordFirstVisit();
   void adapter.save(state);
 }
 
@@ -347,6 +357,7 @@ function resolveObserverEver(
 
 /** 只寫本地鏡像，不經 adapter——避免 hydrate 結果被當成新變更推回伺服器 */
 function syncLocalMirror(next: ProgressState): void {
+  if (isGuestView()) return;
   void new LocalStorageAdapter().save(next);
 }
 
@@ -383,6 +394,8 @@ function mutate(
   source: ProgressChangeDetail['source'],
   updater: (prev: ProgressState) => ProgressState
 ): void {
+  // 訪客視圖沒有進度：只有登出時的歸零能改動狀態
+  if (source !== 'reset' && isGuestView()) return;
   state = { ...updater(state), updatedAt: new Date().toISOString() };
   persist();
   notify(source);
@@ -1026,6 +1039,24 @@ export const uepProgress = {
 /* ── window bridge（跨 React island 單例保證） ── */
 if (typeof window !== 'undefined' && !window.__uepProgress) {
   window.__uepProgress = uepProgress;
+  // 本次載入才得知限制開啟：丟掉已讀進記憶體的訪客進度。
+  // 反過來（記住的「開啟」已過期）：開站時沒讀本機足跡，這時要讀回來，
+  // 否則下一次寫入會拿空白狀態蓋掉它
+  let detached = isGuestView();
+  window.addEventListener(VIEWER_CHANGE_EVENT, () => {
+    if (isGuestView()) {
+      detached = true;
+      state = createInitialState();
+      notify('reset');
+      return;
+    }
+    if (!detached || hasReaderSession()) return;
+    detached = false;
+    const local = new LocalStorageAdapter().loadSync();
+    if (!local) return;
+    state = local;
+    notify('hydrate');
+  });
 }
 
 /** 取得全域單例（優先 window bridge，SSR fallback 為 module 實例） */

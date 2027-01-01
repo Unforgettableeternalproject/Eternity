@@ -8,6 +8,7 @@ import {
   TEST_MODE_COOKIE_NAME,
 } from '../../lib/apiBase';
 import { loginClientIpHeaders } from '../../lib/loginClientIp';
+import { safeAdminRedirect } from '../../lib/safeAdminRedirect';
 
 const JWT_COOKIE = 'uep-admin-jwt';
 const ACTIVE_COOKIE = 'uep-admin-active';
@@ -22,12 +23,6 @@ const apiBase =
   (import.meta.env.DEV && !isTestModeLogin
     ? 'http://localhost:8788'
     : 'https://eternity-content-api.ptyc4076.workers.dev');
-
-// 安全的 redirect：只允許站內 /admin 路徑
-function safeRedirect(url: string | null | undefined): string {
-  if (!url || !url.startsWith('/admin')) return '/admin';
-  return url;
-}
 
 // 已有合法 JWT → 直接跳轉（middleware 已驗證，到這裡代表有效）
 const existingJwt = Astro.cookies.get(JWT_COOKIE);
@@ -82,7 +77,9 @@ if (Astro.request.method === 'POST') {
       // return 語句中被使用」的區域變數會誤報 ts(6133)，改名成不與模組級
       // 變數同名也不會消（試過了，警告只是跟著換名字）。沒有變數就沒有
       // 誤報，行為完全相同
-      return Astro.redirect(safeRedirect(formData.get('redirect')?.toString()));
+      return Astro.redirect(
+        safeAdminRedirect(formData.get('redirect')?.toString())
+      );
     } else {
       error = json.error || '驗證失敗 — 帳號或密碼不正確';
     }
@@ -91,7 +88,7 @@ if (Astro.request.method === 'POST') {
   }
 }
 
-const redirectTo = safeRedirect(Astro.url.searchParams.get('redirect'));
+const redirectTo = safeAdminRedirect(Astro.url.searchParams.get('redirect'));
 ---
 
 <DesignLayout title="觀測者驗證 - U.E.P">

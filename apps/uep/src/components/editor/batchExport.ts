@@ -6,6 +6,7 @@
 import {
   isRedactedMetadata,
   REDACTED_STUB_ERROR,
+  adminRead,
 } from '../../lib/adminPageRead';
 import { normalizeEditorHtml } from './editorExtensions';
 import { resolveEditorMode, TREE_HIDDEN_TYPES } from './editorModeRegistry';
@@ -117,10 +118,11 @@ export async function exportStoredPage(
   fetchImpl: typeof fetch = fetch
 ): Promise<string> {
   // 走同源 proxy，管理員認證由 cookie 轉發
-  const res = await fetchImpl(`${apiBase}/api/content/${area}/${pageSlug}`, {
-    cache: 'no-store',
-    signal,
-  });
+  const res = await adminRead(
+    `${apiBase}/api/content/${area}/${pageSlug}`,
+    { cache: 'no-store', signal },
+    fetchImpl
+  );
   const json = await res.json().catch(() => null);
   if (!res.ok || !json?.ok || !json.data) {
     throw new Error(json?.error || `讀取失敗（HTTP ${res.status}）`);

@@ -11,6 +11,8 @@ import type { uepToast as UepToastType } from '../ui/UepToast';
 import { uepDialog as dialogSingleton } from '../ui/UepDialog';
 import { uepToast as toastSingleton } from '../ui/UepToast';
 import { assetOrigin } from './editorHost';
+import { notePublicRefs } from './publicRefs';
+import { adminRead } from '../../lib/adminPageRead';
 // ── API Base ──────────────────────────────────────────────────
 
 /** 編輯器 API 請求的前綴：一律同源相對路徑 `/api/...`（非同源的宿主自行在 fetch 層轉送） */
@@ -37,11 +39,17 @@ export async function apiFetch<T>(
   opts?: RequestInit
 ): Promise<{ ok: boolean; data?: T; error?: string }> {
   try {
-    const res = await fetch(url, {
+    const res = await adminRead(url, {
       ...opts,
       headers: { 'Content-Type': 'application/json', ...(opts?.headers || {}) },
     });
-    return (await res.json()) as { ok: boolean; data?: T; error?: string };
+    const body = (await res.json()) as {
+      ok: boolean;
+      data?: T;
+      error?: string;
+    };
+    notePublicRefs(body);
+    return body;
   } catch (e) {
     return { ok: false, error: String(e) };
   }
@@ -372,29 +380,74 @@ export function htmlToMarkdown(html: string): string {
       case 'a':
         return `[${inner}](${el.getAttribute('href') || ''})`;
       case 'img':
-        return `![${el.getAttribute('alt') || ''}](${el.getAttribute('src') || ''})`;
+        // 圖片是區塊節點，自成一段
+        return `![${el.getAttribute('alt') || ''}](${el.getAttribute('src') || ''})\n\n`;
 
       // 格式標籤：保留文字，忽略格式
       case 'u':
       case 'mark':
       case 'span':
-      case 'div':
         return inner;
-
-      // 自訂 node：提取文字
-      case 'uep-dialogue':
-        return inner.trim() ? inner + '\n\n' : '';
-      case 'inline-audio':
-        return `🎵 ${el.getAttribute('label') || '音訊'}`;
+      case 'div': {
+        const role = el.getAttribute('data-role');
+        // 音訊節點沒有文字內容，以標籤代表
+        if (role === 'audio-player') {
+          return `🎵 ${el.getAttribute('data-label') || '音訊'}\n\n`;
+        }
+        // 對話節點自成一段，其餘 div 只取內容
+        return role === 'uep' && inner.trim() ? inner + '\n\n' : inner;
+      }
 
       default:
         return inner;
     }
   }
 
-  return (
-    walk(doc.body)
-      .replace(/\n{3,}/g, '\n\n')
-      .trim() + '\n'
-  );
+  /** 沒有文字、除 <br> 外沒有任何元素的段落 */
+  function isEmptyParagraph(node: Node): boolean {
+    if (node.nodeType !== Node.ELEMENT_NODE) return false;
+    const el = node as Element;
+    return (
+      el.tagName === 'P' &&
+      !el.textContent?.trim() &&
+      !el.querySelector(':not(br)')
+    );
+  }
+
+  // 頂層的空段落是作者留下的空白段，其餘內容照常轉換；
+  // 相鄰區塊之間有 k 個空段落時輸出 2(k+1) 個換行。
+  let output = '';
+  let pending = '';
+  let emptyCount = 0;
+  let afterHeading = false;
+
+  function flush() {
+    const block = pending.replace(/\n{3,}/g, '\n\n').replace(/^\n+|\n+$/g, '');
+    pending = '';
+    if (!block.trim()) return false;
+    if (output) {
+      // 匯入端的標題語法會吞掉後面的空行，改用不可見的不換行空格行佔位
+      output += afterHeading
+        ? `\n\n${'\u00a0\n\n'.repeat(emptyCount)}`
+        : '\n'.repeat(2 * (emptyCount + 1));
+    }
+    output += block;
+    emptyCount = 0;
+    return true;
+  }
+
+  let lastTag = '';
+  for (const node of Array.from(doc.body.childNodes)) {
+    if (isEmptyParagraph(node)) {
+      if (flush()) afterHeading = /^H[1-3]$/.test(lastTag);
+      emptyCount += 1;
+      continue;
+    }
+    const text = walk(node);
+    if (text.trim()) lastTag = node.nodeName;
+    pending += text;
+  }
+  flush();
+
+  return output.trim() + '\n';
 }

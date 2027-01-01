@@ -3,6 +3,7 @@ import UepToastContainer from '../components/ui/UepToast';
 import UepDialogContainer from '../components/ui/UepDialog';
 import GlobalWelcomeHost from '../components/ui/GlobalWelcomeHost';
 import TestModeBanner from '../components/ui/TestModeBanner';
+import ViewerAccessHost from '../components/ui/ViewerAccessHost';
 import UepFlagsHost from '../progress/UepFlagsHost';
 import UepDevTools from '../devtools/UepDevTools';
 import { ScanlineHudPortal } from '../devtools/ScanlineHud';
@@ -250,6 +251,11 @@ const canonicalURL = new URL(Astro.url.pathname, Astro.site);
     <UepToastContainer client:load />
     <UepDialogContainer client:load />
     <GlobalWelcomeHost client:load />
+    {
+      !Astro.url.pathname.startsWith('/admin') && (
+        <ViewerAccessHost client:load />
+      )
+    }
     {
       /* UepFlagsHost 同樣不能 idle：它授予 `uep:intro`（進站即得）與推導
          `uep:all-zone` / `uep:all-island`，而這些旗標是 Storage 對話 gate

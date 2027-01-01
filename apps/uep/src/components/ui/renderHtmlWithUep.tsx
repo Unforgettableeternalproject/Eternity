@@ -6,6 +6,8 @@ import { useDeferredStyle } from '../../islands/useDeferredStyle';
 import { getApiBase } from '../../lib/apiBase';
 import { EmbeddedMediaScope } from './EmbeddedMedia';
 import { PROTECTION_CHANGE_EVENT } from '../../scripts/content-protection';
+import { retryAudioOnExpiry } from '../../lib/mediaRetry';
+import { mediaUrl, withMediaUrls } from '../../lib/mediaUrl';
 
 const API_BASE = getApiBase();
 
@@ -53,7 +55,7 @@ function InlineAudioPlayerSimple({
   const [seekProg, setSeekProg] = useState<number | null>(null);
 
   useEffect(() => {
-    const a = new Audio(src);
+    const a = new Audio(mediaUrl(src));
     a.preload = 'metadata';
     audioRef.current = a;
 
@@ -65,8 +67,14 @@ function InlineAudioPlayerSimple({
     };
     a.addEventListener('loadedmetadata', onMeta);
     a.addEventListener('ended', onEnd);
+    const detachRetry = retryAudioOnExpiry(a, () => {
+      setIsPlaying(true);
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(updateProgressRef.current);
+    });
 
     return () => {
+      detachRetry();
       cancelAnimationFrame(rafRef.current);
       a.removeEventListener('loadedmetadata', onMeta);
       a.removeEventListener('ended', onEnd);
@@ -224,7 +232,7 @@ export default function renderHtmlWithUep(
       />
     );
 
-  const normalizedHtml = normalizeInlineAssetUrls(html);
+  const normalizedHtml = withMediaUrls(normalizeInlineAssetUrls(html));
 
   if (
     !normalizedHtml ||

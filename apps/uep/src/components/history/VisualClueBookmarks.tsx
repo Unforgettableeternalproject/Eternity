@@ -23,6 +23,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { getApiBase } from '../../lib/apiBase';
 import type { VisualClueEntry } from './useVisualClues';
 import { fetchClueGallery } from './visualClueGallery';
+import { assetUrl } from '../../lib/mediaUrl';
 
 import './VisualClueBookmarks.css';
 
@@ -112,10 +113,7 @@ function thumbnailUrl(file: string): string {
   const clean = file.startsWith('/api/assets/')
     ? file.slice('/api/assets/'.length)
     : file;
-  return `${API_BASE}/api/assets/${clean
-    .split('/')
-    .map(encodeURIComponent)
-    .join('/')}`;
+  return assetUrl(clean);
 }
 
 function ClueThumbnail({ clue }: { clue: VisualClueEntry }) {

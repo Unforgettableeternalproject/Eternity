@@ -32,7 +32,7 @@ import { useScrollMemory } from '../zone/useScrollMemory';
 import ZoneBootArt from '../zone/ZoneBootArt';
 import { useZoneBootReady } from '../zone/useZoneBootReady';
 import { useZoneRouter, pushUrl, clearUrl } from '../zone/useZoneRouter';
-import { isHidden, isLocked } from '../zone/contentVisibility';
+import { isHidden, isLocked, isLoginMask } from '../zone/contentVisibility';
 import { useEntityDragSource } from '../../islands';
 import {
   loadEntityIndex,
@@ -56,6 +56,10 @@ import {
 import './ConceptsReader.css';
 import { getApiBase } from '../../lib/apiBase';
 import { canonicalizePagePath } from '../../lib/pagePath';
+import { contentFetch } from '../../lib/contentFetch';
+import { useGuestView } from '../../lib/useGuestView';
+import LoginMask from '../ui/LoginMask';
+import { assetUrl } from '../../lib/mediaUrl';
 
 // ──────────────────────────────────────────────────────────────────
 // 型別
@@ -89,9 +93,9 @@ const API_BASE = getApiBase();
 function resolveAssetUrl(ref: string): string {
   if (ref.startsWith('/api/assets/')) {
     const path = ref.slice('/api/assets/'.length);
-    return `${API_BASE}/api/assets/${path.split('/').map(encodeURIComponent).join('/')}`;
+    return assetUrl(path);
   }
-  return `${API_BASE}/api/assets/${ref.split('/').map(encodeURIComponent).join('/')}`;
+  return assetUrl(ref);
 }
 
 const CONCEPTS_ZONE = ZONES.find((z) => z.id === 'concepts')!;
@@ -1392,6 +1396,7 @@ function ReaderDiff({ data }: { data: DiffContent }) {
 // 主元件
 // ──────────────────────────────────────────────────────────────────
 export default function ConceptsReader() {
+  const guest = useGuestView();
   // === 進度狀態（Epic 2 S7：條目級進度閘） ===
   // 訂閱全域 ProgressState——旗標/視角變化時重渲，effective view 隨之重算。
   // SSR 時回傳初始狀態（base 內容），hydrate 後才呈現個人化狀態（設計文件 2-4）。
@@ -1493,7 +1498,7 @@ export default function ConceptsReader() {
   }, []);
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/content/concepts/homepage`)
+    contentFetch(`${API_BASE}/api/content/concepts/homepage`)
       .then((r) => (r.ok ? r.json() : null))
       .then((json: any) => {
         if (!json?.ok || !json.data?.content) return;
@@ -1526,7 +1531,7 @@ export default function ConceptsReader() {
     setTreeLoading(true);
     setTreeError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/content/concepts/tree`);
+      const res = await contentFetch(`${API_BASE}/api/content/concepts/tree`);
       const json = await res.json();
       if (json.ok && json.data) setTree(json.data as PageTreeNode[]);
     } catch (err) {
@@ -1536,9 +1541,16 @@ export default function ConceptsReader() {
     }
   }
 
-  async function fetchPageData(slug: string): Promise<Page | null> {
+  async function fetchPageData(
+    slug: string,
+    loginPrompt = true
+  ): Promise<Page | null> {
     try {
-      const res = await fetch(`${API_BASE}/api/content/concepts/${slug}`);
+      const res = await contentFetch(
+        `${API_BASE}/api/content/concepts/${slug}`,
+        undefined,
+        { loginPrompt }
+      );
       const json = await res.json();
       if (json.ok && json.data) {
         const page = json.data;
@@ -1588,7 +1600,12 @@ export default function ConceptsReader() {
     setActiveStackId(fullId);
     setActivePageId(null);
     if (push) pushUrl({ stack: slug });
-    fetchPageData(slug).then((p) => {
+    // 分類本身不公開但底下有公開項目時，讀不到分類介紹不該跳登入視窗
+    const hasPublicChildren = stackNodes.some(
+      (n) =>
+        isLoginMask(n) && n.children?.some((c) => c.id.startsWith(`${fullId}/`))
+    );
+    fetchPageData(slug, !hasPublicChildren).then((p) => {
       setStackPage(p);
       setReadingPage(null);
       setView('stack');
@@ -1713,8 +1730,18 @@ export default function ConceptsReader() {
   // ══════════════════════════════════════════════════════════════
   function renderStack() {
     const stackDef = STACKS.find((s) => `concepts/${s.slug}` === activeStackId);
-    const stackNode = stackNodes.find((n) => n.id === activeStackId);
-    if (!stackDef || !stackNode) return null;
+    const stackNode =
+      stackNodes.find((n) => n.id === activeStackId) ??
+      // 訪客的遮罩分類沒有可比對的 id，改由底下公開子頁認出
+      stackNodes.find(
+        (n) =>
+          isLoginMask(n) &&
+          n.children?.some((c) => c.id.startsWith(`${activeStackId}/`))
+      );
+    if (!stackDef) return null;
+    if (!stackNode) {
+      return guest && !treeLoading ? <LoginMask /> : null;
+    }
     const children = stackNode.children || [];
     // 頁面層進度閘（Epic 2 S7）：gate 未通過的子頁完全隱藏
     // （不顯示 LOCK 佔位，設計文件 3-3）；靜態 locked 仍顯示 sealed
@@ -1728,6 +1755,11 @@ export default function ConceptsReader() {
       children,
       (child) => !isLocked(child, progress)
     );
+
+    const readableCount = visibleChildren.filter(
+      (child) => !isLoginMask(child)
+    ).length;
+    let rowNumber = 0;
 
     // 從 D1 載入的 stackPage 取得動態內容
     const stackTitle = stackPage?.title || stackDef.label;
@@ -1753,7 +1785,7 @@ export default function ConceptsReader() {
           <h1 className="conc-stack-title">{stackTitle}</h1>
           <div className="conc-stack-sync-badge">
             <span className="conc-mod-dot sync" />
-            {visibleChildren.length} types · sync ok
+            {readableCount} types · sync ok
           </div>
         </div>
         <div className="conc-stack-path">
@@ -1797,7 +1829,7 @@ export default function ConceptsReader() {
           <div className="conc-dir-listing">
             <div className="conc-dir-bar">
               <span>$ ls ./{stackDef.slug.split('/').pop()} --long</span>
-              <span>{visibleChildren.length} entries</span>
+              <span>{readableCount} entries</span>
             </div>
             <div className="conc-dir-header-row">
               <span>#</span>
@@ -1807,6 +1839,10 @@ export default function ConceptsReader() {
               <span />
             </div>
             {visibleChildren.map((child, i) => {
+              if (isLoginMask(child)) {
+                return <LoginMask key={child.id} variant="row" />;
+              }
+              rowNumber += 1;
               const locked = isLocked(child);
               return (
                 <button
@@ -1815,7 +1851,7 @@ export default function ConceptsReader() {
                   onClick={() => !locked && navigateToPage(child.slug)}
                 >
                   <span className="conc-dir-num">
-                    {String(i + 1).padStart(2, '0')}
+                    {String(rowNumber).padStart(2, '0')}
                   </span>
                   <div className="conc-dir-name-cell">
                     <div className="conc-dir-name">{child.title}</div>

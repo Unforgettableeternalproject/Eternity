@@ -4,7 +4,8 @@ import type { uepDialog as UepDialogType } from '../ui/UepDialog';
 import type { uepToast as UepToastType } from '../ui/UepToast';
 
 import './MediaLibrary.css';
-import { adminHref } from './editorHost';
+import { adminHref, assetOrigin } from './editorHost';
+import { trackPublicRefs } from './publicRefs';
 
 // ── 型別 ──
 
@@ -317,11 +318,13 @@ export default function MediaLibrary({ apiBase }: MediaLibraryProps) {
       return;
     }
     try {
-      const res = await fetch(`/api/assets/rename`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ oldKey: detail.key, newKey }),
-      });
+      const res = await trackPublicRefs(
+        fetch(`/api/assets/rename`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ oldKey: detail.key, newKey }),
+        })
+      );
       const json = (await res.json()) as {
         ok: boolean;
         data?: { key: string };
@@ -474,7 +477,7 @@ export default function MediaLibrary({ apiBase }: MediaLibraryProps) {
                 <div className="ml-thumb">
                   {isImage(item) ? (
                     <img
-                      src={`${apiBase}/api/assets/${encodeAssetKey(item.key)}`}
+                      src={`${assetOrigin()}/api/assets/${encodeAssetKey(item.key)}`}
                       alt={getDisplayName(item)}
                       loading="lazy"
                       className="ml-thumb-img"
@@ -532,7 +535,7 @@ export default function MediaLibrary({ apiBase }: MediaLibraryProps) {
               <div className="ml-detail-preview">
                 {isImage(detail) ? (
                   <img
-                    src={`${apiBase}/api/assets/${encodeAssetKey(detail.key)}`}
+                    src={`${assetOrigin()}/api/assets/${encodeAssetKey(detail.key)}`}
                     alt={getDisplayName(detail)}
                     className="ml-detail-img"
                   />

@@ -121,13 +121,8 @@ function withRevisionFields(
   return out;
 }
 
-/**
- * 解析頁面 content 中的結構化 JSON 區塊。
- *
- * 接受 D1 存的字串，也接受已經是 ContentBlock[] 的陣列——存檔路徑
- * （upsertPage）拿到的 body.content 是後者，讀取路徑拿到的是前者。
- */
-export function parseStructuredBlock(content: unknown): Dict | null {
+/** 頁面的結構化區塊：第一個不是 rich_text 的區塊 */
+export function pickStructuredBlock(content: unknown): Dict | null {
   let blocks: unknown = content;
   if (typeof content === 'string') {
     try {
@@ -136,9 +131,21 @@ export function parseStructuredBlock(content: unknown): Dict | null {
       return null;
     }
   }
-  const block = asArray(blocks)
-    .map(asDict)
-    .find((b) => b !== null && b.type !== 'rich_text');
+  return (
+    asArray(blocks)
+      .map(asDict)
+      .find((b) => b !== null && b.type !== 'rich_text') ?? null
+  );
+}
+
+/**
+ * 解析頁面 content 中的結構化 JSON 區塊。
+ *
+ * 接受 D1 存的字串，也接受已經是 ContentBlock[] 的陣列——存檔路徑
+ * （upsertPage）拿到的 body.content 是後者，讀取路徑拿到的是前者。
+ */
+export function parseStructuredBlock(content: unknown): Dict | null {
+  const block = pickStructuredBlock(content);
   if (!block || typeof block.content !== 'string') return null;
   try {
     return asDict(JSON.parse(block.content));
@@ -267,7 +274,7 @@ export function forEachConceptsEntry(
 }
 
 /** 收集單頁所有條目摘要 */
-function collectFromPage(
+export function collectFromPage(
   data: Dict,
   stack: EntityIndexEntry['stack'],
   pageId: string,

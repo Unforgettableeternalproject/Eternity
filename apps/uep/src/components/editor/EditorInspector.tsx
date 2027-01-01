@@ -27,6 +27,8 @@ interface EditorInspectorProps {
   modeFields?: React.ReactNode;
   /** 進度條件編輯器（Epic 2 內容閘門），由 RichEditor 傳入 */
   gateFields?: React.ReactNode;
+  /** 對訪客公開的設定（直接寫入，不走頁面存檔），由 RichEditor 傳入 */
+  visibilityFields?: React.ReactNode;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -58,6 +60,7 @@ export default function EditorInspector({
   updatedAt,
   modeFields,
   gateFields,
+  visibilityFields,
 }: EditorInspectorProps) {
   const handleChange =
     <T,>(setter: (v: T) => void) =>
@@ -145,6 +148,8 @@ export default function EditorInspector({
           onChange={(e) => handleChange(onLockedChange)(e.target.checked)}
         />
       </div>
+
+      {visibilityFields}
 
       {/* 進度條件（Epic 2 內容閘門）——與靜態 Locked 相鄰，語意同屬可見性 */}
       {gateFields && (

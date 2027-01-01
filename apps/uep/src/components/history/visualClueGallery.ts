@@ -8,6 +8,7 @@
  */
 
 import type { VisualClueEntry } from './useVisualClues';
+import { contentFetch } from '../../lib/contentFetch';
 
 /** `/api/visuals/*gallery` 回傳的 gallery payload（寬鬆型別，防壞資料） */
 export interface ClueGalleryPayload {
@@ -26,7 +27,7 @@ async function lookupGallery(
   query: string
 ): Promise<ClueGalleryPayload | null> {
   try {
-    const res = await fetch(`${apiBase}/api/visuals/${query}`);
+    const res = await contentFetch(`${apiBase}/api/visuals/${query}`);
     if (!res.ok) return null;
     const json = (await res.json()) as {
       ok: boolean;

@@ -1,13 +1,26 @@
+import { decodeEntities } from './content-scan';
+
 interface ContentLikeBlock {
   type?: string;
   content?: string;
 }
 
-// key 擷取到空白、引號、`<>\?#)` 或結尾為止，與 applyAssetRemap 的置換邊界一致
-const assetUrlRegex =
-  /\/api\/assets\/((?:images|audio|files)\/[^\s"'<>\\?#)]+)/g;
-const bareKeyRegex = /^(images|audio|files)\/[^\s"'<>\\]+$/;
-
+// key 可能含空白、括號與中文（上傳保留原檔名），因此邊界一律由外層決定：
+// 整個字串、HTML 屬性的引號，最後才是純文字裡的空白。
+const KEY_PREFIX = '(?:images|audio|files)(?:/|%2[Ff])';
+/** 整個字串就是一個裸 key */
+const bareKeyRegex = new RegExp(`^${KEY_PREFIX}[^<>"\\n]+$`);
+/** 整個字串就是一個資產網址 */
+const wholeUrlRegex = new RegExp(
+  `^\\s*(?:https?://[^/\\s"'<>]+)?/api/assets/(${KEY_PREFIX}[^<>"\\n?#]+)(?:[?#]\\S*)?\\s*$`
+);
+const attributeRegex =
+  /([\w:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
+const inlineUrlRegex = new RegExp(
+  `/api/assets/(${KEY_PREFIX}[^\\s"'<>\\\\?#)]+)`,
+  'g'
+);
+/** 與資產端點對網址路徑的解碼一致 */
 function normalizeAssetKey(key: string): string {
   try {
     return decodeURIComponent(key);
@@ -16,16 +29,67 @@ function normalizeAssetKey(key: string): string {
   }
 }
 
-function addAssetKeysFromText(text: string, keys: Set<string>): void {
-  if (bareKeyRegex.test(text)) {
-    keys.add(normalizeAssetKey(text));
-  }
+interface FoundKey {
+  key: string;
+  /** 裸 key 含百分號編碼時的原字串（前台可能原樣當成 key 使用） */
+  literal?: string;
+}
 
-  assetUrlRegex.lastIndex = 0;
-  let match: RegExpExecArray | null;
-  while ((match = assetUrlRegex.exec(text)) !== null) {
-    keys.add(normalizeAssetKey(match[1]));
+/** 屬性值裡的資產網址；`srcset` 以逗號分隔並帶倍率描述 */
+function keysInAttribute(name: string, raw: string): string[] {
+  const value = decodeEntities(raw);
+  const candidates =
+    name.toLowerCase() === 'srcset'
+      ? value
+          .split(',')
+          .map((item) => item.trim().replace(/\s+[\d.]+[wx]$/, ''))
+      : [value];
+  return candidates.flatMap((candidate) => {
+    const whole = wholeUrlRegex.exec(candidate);
+    if (whole && !whole[1].includes('/api/assets/')) {
+      return [normalizeAssetKey(whole[1].trim())];
+    }
+    return [...candidate.matchAll(inlineUrlRegex)].map((match) =>
+      normalizeAssetKey(match[1])
+    );
+  });
+}
+
+function findKeysInText(text: string): FoundKey[] {
+  if (bareKeyRegex.test(text)) {
+    const key = normalizeAssetKey(text);
+    return [key === text ? { key } : { key, literal: text }];
   }
+  const whole = wholeUrlRegex.exec(text);
+  if (whole && !whole[1].includes('/api/assets/')) {
+    return [{ key: normalizeAssetKey(whole[1].trim()) }];
+  }
+  if (!text.includes('/api/assets/')) return [];
+
+  const out: FoundKey[] = [];
+  const rest = text.replace(
+    attributeRegex,
+    (
+      matched,
+      name: string,
+      double?: string,
+      single?: string,
+      bare?: string
+    ) => {
+      const value = double ?? single ?? bare ?? '';
+      if (!value.includes('/api/assets/')) return matched;
+      for (const key of keysInAttribute(name, value)) out.push({ key });
+      return ' ';
+    }
+  );
+  for (const match of rest.matchAll(inlineUrlRegex)) {
+    out.push({ key: normalizeAssetKey(match[1]) });
+  }
+  return out;
+}
+
+function addAssetKeysFromText(text: string, keys: Set<string>): void {
+  for (const { key } of findKeysInText(text)) keys.add(key);
 }
 
 function addAssetKeysFromJson(value: unknown, keys: Set<string>): void {
@@ -65,6 +129,8 @@ export interface AssetRef {
   key: string;
   /** 快照內的 JSON 路徑，例如 `metadata.images[2].file`、`content[0].content` */
   path: string;
+  /** 見 FoundKey.literal */
+  literal?: string;
 }
 
 function collectRefsFromText(
@@ -72,14 +138,7 @@ function collectRefsFromText(
   path: string,
   out: AssetRef[]
 ): void {
-  if (bareKeyRegex.test(text)) {
-    out.push({ key: normalizeAssetKey(text), path });
-  }
-  const urlRegex = new RegExp(assetUrlRegex.source, 'g');
-  let match: RegExpExecArray | null;
-  while ((match = urlRegex.exec(text)) !== null) {
-    out.push({ key: normalizeAssetKey(match[1]), path });
-  }
+  for (const found of findKeysInText(text)) out.push({ ...found, path });
 }
 
 function collectRefsFromValue(

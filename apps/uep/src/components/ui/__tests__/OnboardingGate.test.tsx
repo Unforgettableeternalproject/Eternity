@@ -6,6 +6,7 @@ import { READER_SESSION_KEY } from '../../../auth/readerAuth';
 import { PINNED_STORAGE_KEY } from '../../../islands/storage/pinnedStore';
 import { PROGRESS_STORAGE_KEY } from '../../../progress/adapters';
 import OnboardingGate, { ONBOARDED_KEY } from '../OnboardingGate';
+import { RESTRICTION_STORAGE_KEY } from '../../../lib/viewerState';
 
 describe('OnboardingGate console 測試 bridge', () => {
   beforeEach(() => {
@@ -107,5 +108,94 @@ describe('OnboardingGate console 測試 bridge', () => {
     expect(window.localStorage.getItem('uep.islands.terminal.v1')).toBeNull();
     expect(window.sessionStorage.getItem('uep.welcome.pending.v1')).toBeNull();
     expect(window.localStorage.getItem('unrelated-app-key')).toBe('keep');
+  });
+});
+
+describe('OnboardingGate：訪客限制開啟', () => {
+  const login = (pristine: boolean) => {
+    window.__uepReaderAuth = {
+      isLoggedIn: () => true,
+      whenProgressLoaded: async () => {},
+    } as unknown as typeof window.__uepReaderAuth;
+    if (!pristine) window.localStorage.setItem(ONBOARDED_KEY, 'x');
+  };
+
+  beforeEach(() => {
+    window.localStorage.clear();
+    delete window.__uepViewer;
+    delete (window as { __uepProgress?: unknown }).__uepProgress;
+    window.localStorage.setItem(RESTRICTION_STORAGE_KEY, 'on');
+    window.history.replaceState(null, '', '/history');
+  });
+
+  afterEach(() => {
+    delete window.__uepReaderAuth;
+    delete window.__uepViewer;
+    window.localStorage.clear();
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('訪客不出現視角選擇，也不被導回首頁', async () => {
+    render(<OnboardingGate />);
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(window.location.pathname).toBe('/history');
+  });
+
+  it('首次登入的帳號出現儀式，不含直接登入捷徑', async () => {
+    login(true);
+    render(<OnboardingGate />);
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy());
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('做過儀式的帳號不再出現', async () => {
+    login(false);
+    render(<OnboardingGate />);
+    await act(async () => {});
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+});
+
+describe('OnboardingGate：首次造訪、限制狀態未知', () => {
+  beforeEach(() => {
+    window.localStorage.clear();
+    delete window.__uepViewer;
+    window.history.replaceState(null, '', '/');
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+    delete window.__uepViewer;
+    window.localStorage.clear();
+  });
+
+  const confirm = async (next: 'on' | 'off') => {
+    const { setRestrictionState } = await import('../../../lib/viewerState');
+    await act(async () => setRestrictionState(next));
+  };
+
+  it('不等待確認，掛載當下就出現', () => {
+    render(<OnboardingGate />);
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('之後確認限制開啟：收掉已開啟的儀式', async () => {
+    render(<OnboardingGate />);
+    await confirm('on');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(window.localStorage.getItem(ONBOARDED_KEY)).toBeNull();
+  });
+
+  it('之後確認限制關閉：儀式留著', async () => {
+    render(<OnboardingGate />);
+    await confirm('off');
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  it('沒選就離開，下次掛載仍會出現', () => {
+    render(<OnboardingGate />).unmount();
+    render(<OnboardingGate />);
+    expect(screen.getByRole('dialog')).toBeTruthy();
   });
 });

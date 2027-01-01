@@ -16,6 +16,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 
 import type { EntityKind } from '../../embed/marks';
+import { adminRead } from '../../lib/adminPageRead';
 
 /** 索引端點的條目摘要（僅取 picker 需要的欄位；Worker EntityIndexEntry 子集） */
 export interface EntityPickerEntry {
@@ -143,7 +144,7 @@ export async function loadEmbeddableEntries(
 function loadPickerIndex(apiBase: string): Promise<EntityPickerEntry[]> {
   if (!pickerIndexCache) {
     pickerIndexCache = (async () => {
-      const res = await fetch(`${apiBase}/api/concepts/entity-index`);
+      const res = await adminRead(`${apiBase}/api/concepts/entity-index`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as {
         ok: boolean;

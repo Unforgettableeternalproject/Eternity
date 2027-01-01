@@ -15,6 +15,7 @@
  * （useScanline）都從這裡取用，確保序列化格式只有一份定義。
  */
 
+import { completionFlag } from './completionFlag';
 import type { ProgressState } from './types';
 
 /** 進度標記在 HTML 中的 data-role 值 */
@@ -139,10 +140,7 @@ export function isPageCompleted(
   return maxMarkerIdx >= totalMarkers;
 }
 
-/** 頁面完成旗標的命名慣例（gating 統一以旗標消費完成狀態） */
-export function completionFlag(pageId: string): string {
-  return `completed:${pageId}`;
-}
+export { completionFlag };
 
 /**
  * 續讀判定：回傳「回到上次位置」提示應指向的標記索引，

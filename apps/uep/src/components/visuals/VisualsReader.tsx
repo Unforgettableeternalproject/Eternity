@@ -45,7 +45,7 @@ import { resolveZoneEmptyState } from '../zone/zoneEmptyState';
 import VisualsPhantomCard from './VisualsPhantomCard';
 import { shouldRevealPhantomCard } from './phantomCardRoll';
 import type { GroupSlot } from './phantomCardRoll';
-import { isHidden, isLocked } from '../zone/contentVisibility';
+import { isHidden, isLocked, isLoginMask } from '../zone/contentVisibility';
 import { useScrollMemory } from '../zone/useScrollMemory';
 import ZoneBootArt from '../zone/ZoneBootArt';
 import { useZoneBootReady } from '../zone/useZoneBootReady';
@@ -58,6 +58,12 @@ import VisualsPhantom, { resolvePhantomVariant } from './VisualsPhantom';
 import { isGalleryUnlockedInZone } from './visualsVisibility';
 
 import './VisualsReader.css';
+import { contentFetch } from '../../lib/contentFetch';
+import { retryAudioOnExpiry } from '../../lib/mediaRetry';
+import { useGuestView } from '../../lib/useGuestView';
+import { isGuestPresentation, requestLogin } from '../../lib/viewerState';
+import LoginMask from '../ui/LoginMask';
+import { assetUrl } from '../../lib/mediaUrl';
 
 // ──────────────────────────────────────────────────────────────
 // 型別
@@ -163,7 +169,7 @@ const DIVISIONS: DivisionDef[] = [
 // 工具函式
 // ──────────────────────────────────────────────────────────────
 function buildImageUrl(key: string): string {
-  return `${API_BASE}/api/assets/${key.split('/').map(encodeURIComponent).join('/')}`;
+  return assetUrl(key);
 }
 
 function findDivisionNode(
@@ -171,12 +177,21 @@ function findDivisionNode(
   divId: string
 ): PageTreeNode | null {
   for (const n of tree) {
-    if (n.pageType === 'division' && n.slug.endsWith(divId)) return n;
+    if (n.pageType === 'division' && isDivision(n, divId)) return n;
     for (const c of n.children || []) {
-      if (c.pageType === 'division' && c.slug.endsWith(divId)) return c;
+      if (c.pageType === 'division' && isDivision(c, divId)) return c;
     }
   }
   return null;
+}
+
+/** 訪客的遮罩分館沒有 slug，改由底下公開子頁的 id 認出 */
+function isDivision(node: PageTreeNode, divId: string): boolean {
+  if (!isLoginMask(node)) return node.slug.endsWith(divId);
+  const prefix = `visuals/${divId}/`;
+  const hasPrefix = (n: PageTreeNode): boolean =>
+    (n.children || []).some((c) => c.id.startsWith(prefix) || hasPrefix(c));
+  return hasPrefix(node);
 }
 
 function findNodeById(tree: PageTreeNode[], id: string): PageTreeNode | null {
@@ -222,14 +237,14 @@ function findParentDivision(
       if (div.pageType !== 'division') continue;
       const found = findNodeById([div], nodeId);
       if (found) {
-        return DIVISIONS.find((d) => div.slug.endsWith(d.id)) || null;
+        return DIVISIONS.find((d) => isDivision(div, d.id)) || null;
       }
     }
     // 也檢查直接 division
     if (n.pageType === 'division') {
       const found = findNodeById([n], nodeId);
       if (found) {
-        return DIVISIONS.find((d) => n.slug.endsWith(d.id)) || null;
+        return DIVISIONS.find((d) => isDivision(n, d.id)) || null;
       }
     }
   }
@@ -238,7 +253,8 @@ function findParentDivision(
 
 function countGalleries(node: PageTreeNode): number {
   let count = 0;
-  if (node.pageType === 'gallery' && !isHidden(node)) count++;
+  if (node.pageType === 'gallery' && !isHidden(node) && !isLoginMask(node))
+    count++;
   for (const c of node.children || []) count += countGalleries(c);
   return count;
 }
@@ -279,7 +295,6 @@ function LockedImageCell({ label }: { label?: string }) {
 // ──────────────────────────────────────────────────────────────
 // Visuals Monologue Player — 獨白播放器（獨立元件，不依賴 AudioProvider）
 // ──────────────────────────────────────────────────────────────
-const VMONO_API_BASE = getApiBase();
 
 export function VisualsMonoPlayer({
   audioKey,
@@ -304,10 +319,7 @@ export function VisualsMonoPlayer({
       : 0.6
   );
 
-  const audioUrl = `${VMONO_API_BASE}/api/assets/${audioKey
-    .split('/')
-    .map(encodeURIComponent)
-    .join('/')}`;
+  const audioUrl = assetUrl(audioKey);
 
   useEffect(() => {
     const a = new Audio(audioUrl);
@@ -323,8 +335,14 @@ export function VisualsMonoPlayer({
     };
     a.addEventListener('loadedmetadata', onMeta);
     a.addEventListener('ended', onEnd);
+    const detachRetry = retryAudioOnExpiry(a, () => {
+      setIsPlaying(true);
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = requestAnimationFrame(updateProgress);
+    });
 
     return () => {
+      detachRetry();
       cancelAnimationFrame(rafRef.current);
       a.removeEventListener('loadedmetadata', onMeta);
       a.removeEventListener('ended', onEnd);
@@ -489,6 +507,7 @@ export default function VisualsReader() {
 }
 
 function VisualsReaderInner() {
+  const guest = useGuestView();
   // === State ===
   const [view, setView] = useState<View>('landing');
   const [activeDivisionId, setActiveDivisionId] = useState<string | null>(null);
@@ -667,7 +686,7 @@ function VisualsReaderInner() {
     setTreeLoading(true);
     setTreeError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/content/visuals/tree`);
+      const res = await contentFetch(`${API_BASE}/api/content/visuals/tree`);
       if (!res.ok) {
         setTreeError(`伺服器回應異常 (${res.status})`);
         return;
@@ -685,7 +704,9 @@ function VisualsReaderInner() {
   // === Fetch homepage blocks ===
   const fetchHomepage = useCallback(async () => {
     try {
-      const res = await fetch(`${API_BASE}/api/content/visuals/homepage`);
+      const res = await contentFetch(
+        `${API_BASE}/api/content/visuals/homepage`
+      );
       if (!res.ok) return;
       const json = await res.json();
       if (json.ok && json.data?.content) {
@@ -798,10 +819,18 @@ function VisualsReaderInner() {
     if (push) pushUrl({ division: defId });
     // 載入 division 頁面內容
     const divNode = findDivisionNode(tree, defId);
-    if (divNode) {
+    if (!divNode && isGuestPresentation() && tree.length > 0) {
+      void contentFetch(`${API_BASE}/api/content/visuals/${defId}`, undefined, {
+        loginPrompt: true,
+      });
+    }
+    // 遮罩分館沒有分館頁可讀
+    if (divNode && !isLoginMask(divNode)) {
       try {
         const slug = divNode.id.replace('visuals/', '');
-        const res = await fetch(`${API_BASE}/api/content/visuals/${slug}`);
+        const res = await contentFetch(
+          `${API_BASE}/api/content/visuals/${slug}`
+        );
         if (res.ok) {
           const json = await res.json();
           if (json.ok) setDivisionPage(json.data);
@@ -833,10 +862,17 @@ function VisualsReaderInner() {
     if (subcatChanged) {
       setSubcatPage(null);
       const subcatNode = findNodeById(tree, subcatId);
+      if (!subcatNode && isGuestPresentation()) {
+        void contentFetch(`${API_BASE}/api/content/${subcatId}`, undefined, {
+          loginPrompt: true,
+        });
+      }
       if (subcatNode) {
         try {
           const slug = subcatNode.id.replace('visuals/', '');
-          const res = await fetch(`${API_BASE}/api/content/visuals/${slug}`);
+          const res = await contentFetch(
+            `${API_BASE}/api/content/visuals/${slug}`
+          );
           if (res.ok) {
             const json = await res.json();
             if (json.ok) setSubcatPage(json.data);
@@ -875,7 +911,11 @@ function VisualsReaderInner() {
     const seq = ++galleryFetchSeq.current;
     try {
       const slug = pageId.replace('visuals/', '');
-      const res = await fetch(`${API_BASE}/api/content/visuals/${slug}`);
+      const res = await contentFetch(
+        `${API_BASE}/api/content/visuals/${slug}`,
+        undefined,
+        { loginPrompt: true }
+      );
       if (seq !== galleryFetchSeq.current) return;
       if (!res.ok) {
         setGalleryError(`伺服器回應異常 (${res.status})`);
@@ -1211,7 +1251,11 @@ function VisualsReaderInner() {
                           key={road.area}
                           className="visuals-crossroad-card"
                           data-area={road.area}
-                          onClick={() => divId && navigateToDivision(divId)}
+                          onClick={() => {
+                            if (divId) void navigateToDivision(divId);
+                            // 目標分館不公開時 href 會被移除
+                            else if (guest) requestLogin();
+                          }}
                           onMouseEnter={() => setCrossroadHover(road.area)}
                           /* 卡片自己也要收——外層的 onMouseLeave 只在指標
                              離開整個十字路口時才觸發，從卡片移到中央羅盤
@@ -1310,7 +1354,7 @@ function VisualsReaderInner() {
           <h2>{activeDivision.label}</h2>
         </div>
         <div className="visuals-division-stats">
-          {subcats.length} subcategories
+          {subcats.filter((c) => !isLoginMask(c)).length} subcategories
         </div>
         <div className="visuals-gradient-divider" />
 
@@ -1342,7 +1386,11 @@ function VisualsReaderInner() {
         )}
 
         {/* Subcat — 依 division 風格渲染 */}
-        {renderDivisionSubcats(divLayout, subcats)}
+        {renderDivisionSubcats(
+          divLayout,
+          subcats.filter((c) => !isLoginMask(c))
+        )}
+        {renderMaskedSubcats(subcats.filter(isLoginMask))}
 
         {subcats.length === 0 && (
           <div className="visuals-empty">尚無子分類</div>
@@ -1356,6 +1404,34 @@ function VisualsReaderInner() {
             ← 返回幻影重現室
           </button>
         </div>
+      </div>
+    );
+  }
+
+  /** 不公開的子分類：遮罩卡片，後面接底下仍公開的畫廊 */
+  function renderMaskedSubcats(masked: PageTreeNode[]) {
+    if (masked.length === 0) return null;
+    return (
+      <div className="visuals-gallery-card-grid">
+        {masked.map((sc) => (
+          <React.Fragment key={sc.id}>
+            <LoginMask />
+            {(sc.children || [])
+              .filter((g) => g.pageType === 'gallery' && !isLoginMask(g))
+              .map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  className="visuals-gallery-card"
+                  onClick={() => void navigateToGallery(g.id)}
+                >
+                  <div className="visuals-gallery-card-body">
+                    <div className="visuals-gallery-card-title">{g.title}</div>
+                  </div>
+                </button>
+              ))}
+          </React.Fragment>
+        ))}
       </div>
     );
   }
@@ -1563,7 +1639,16 @@ function VisualsReaderInner() {
   function renderSubcat() {
     if (!activeSubcatId) return null;
     const subcatNode = findNodeById(tree, activeSubcatId);
-    if (!subcatNode) return <ZoneStateDisplay kind="loading" />;
+    if (!subcatNode) {
+      // 不公開的子分類查不到節點：呈現遮罩，不停在載入中
+      return guest && tree.length > 0 ? (
+        <div className="visuals-subcat-page">
+          <LoginMask />
+        </div>
+      ) : (
+        <ZoneStateDisplay kind="loading" />
+      );
+    }
 
     const { galleries, groupMap, groupList } = buildGalleryGroups(subcatNode);
     const safeGroupIdx = Math.min(
@@ -1573,6 +1658,11 @@ function VisualsReaderInner() {
     const currentGroup = groupList[safeGroupIdx] || '全部';
     const currentGalleries = groupMap.get(currentGroup) || galleries;
     const maxIdx = Math.max(0, groupList.length - 1);
+    // 只有遮罩的分組仍可翻到，但不計入分組數與頁碼
+    const readableGroups = groupList.filter((name) =>
+      groupMap.get(name)?.some((g) => !isLoginMask(g))
+    );
+    const readableGroupIdx = readableGroups.indexOf(currentGroup);
 
     // 空狀態以整個子分類為範圍（不是當前分組），且傳未過濾的 gallery，
     // 讓 hidden / draft 依統一語意算作「不存在」
@@ -1602,7 +1692,8 @@ function VisualsReaderInner() {
 
         <h2 className="visuals-subcat-title">{subcatNode.title}</h2>
         <div className="visuals-subcat-meta">
-          {galleries.length} galleries · {groupList.length} groups
+          {galleries.filter((g) => !isLoginMask(g)).length} galleries ·{' '}
+          {readableGroups.length} groups
         </div>
         <div className="visuals-gradient-divider" />
 
@@ -1632,8 +1723,8 @@ function VisualsReaderInner() {
               <div className="visuals-viewer-label">
                 <div className="visuals-viewer-group-name">{currentGroup}</div>
                 <div className="visuals-viewer-group-counter">
-                  {groupList.length > 0
-                    ? `${safeGroupIdx + 1} / ${groupList.length}`
+                  {readableGroupIdx >= 0
+                    ? `${readableGroupIdx + 1} / ${readableGroups.length}`
                     : '—'}
                 </div>
               </div>
@@ -1674,6 +1765,7 @@ function VisualsReaderInner() {
                   {...entityDrag.handlers}
                 >
                   {currentGalleries.map((g) => {
+                    if (isLoginMask(g)) return <LoginMask key={g.id} />;
                     const images = Array.isArray(g.metadata?.images)
                       ? (g.metadata.images as ImageItem[])
                       : [];
@@ -1902,6 +1994,13 @@ function VisualsReaderInner() {
     }
 
     // 載入失敗：顯示錯誤與重試，不殘留上一頁內容
+    if (guest && galleryError?.includes('(403)')) {
+      return (
+        <div className="visuals-gallery-page">
+          <LoginMask />
+        </div>
+      );
+    }
     if (galleryError) {
       return (
         <div className="visuals-gallery-page">

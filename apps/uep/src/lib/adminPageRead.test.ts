@@ -5,6 +5,7 @@ import {
   adminAuthHeaders,
   isRedactedMetadata,
   loadAdminEditPage,
+  REDACTED_SAVE_ERROR,
   REDACTED_STUB_ERROR,
   redactedSaveBlock,
 } from './adminPageRead';
@@ -153,7 +154,7 @@ describe('存根保護網', () => {
       REDACTED_STUB_ERROR
     );
     expect(redactedSaveBlock(FULL_PAGE.metadata, STUB_PAGE.metadata)).toBe(
-      REDACTED_STUB_ERROR
+      REDACTED_SAVE_ERROR
     );
     expect(redactedSaveBlock(FULL_PAGE.metadata, null)).toBeNull();
     expect(redactedSaveBlock(undefined, FULL_PAGE.metadata)).toBeNull();

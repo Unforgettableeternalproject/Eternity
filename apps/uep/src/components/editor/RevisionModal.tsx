@@ -32,6 +32,7 @@ import { isNoOpRevision } from '../concepts/revision';
 import GateConditionEditor from './GateConditionEditor';
 import { API_BASE, getDialog } from './editorHelpers';
 import PatchEditor from './PatchEditor';
+import SourcePagesField from './SourcePagesField';
 import RevisionSimulator from './RevisionSimulator';
 
 type StackKind = ConceptsVariationMeta['stack_style'];
@@ -363,6 +364,16 @@ export default function RevisionModal({
                     :01、:02…）。
                   </div>
                 )}
+
+                <SourcePagesField
+                  key={`sources-${selected}`}
+                  target="版本"
+                  value={current.sourcePageIds}
+                  onChange={(sourcePageIds) =>
+                    updateRevision(selected as number, { sourcePageIds })
+                  }
+                  apiBase={API_BASE}
+                />
 
                 <div className="ced-rev-section-title ced-rev-patch-title">
                   <span>Patch</span>

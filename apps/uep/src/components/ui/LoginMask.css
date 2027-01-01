@@ -1,0 +1,148 @@
+/* 訪客遮罩——封存條目：細線、鑰匙與等寬小字，亮暗主題共用既有變數 */
+.uep-login-mask {
+  --uep-mask-accent: var(--uep-gold, #d5b618);
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink-soft, #5c5749);
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    color 0.2s ease,
+    background-color 0.2s ease,
+    border-color 0.2s ease;
+}
+
+body[data-zone='history'] .uep-login-mask {
+  --uep-mask-accent: var(--history-main);
+}
+body[data-zone='echoes'] .uep-login-mask {
+  --uep-mask-accent: var(--echoes-main);
+}
+body[data-zone='visuals'] .uep-login-mask {
+  --uep-mask-accent: var(--visuals-main);
+}
+body[data-zone='concepts'] .uep-login-mask {
+  --uep-mask-accent: var(--concepts-main);
+}
+body[data-zone='storage'] .uep-login-mask {
+  --uep-mask-accent: var(--storage-main);
+}
+/* 深色底上主色太暗，改用氛圍色 */
+[data-theme='dark'] body[data-zone='history'] .uep-login-mask {
+  --uep-mask-accent: var(--history-atmo);
+}
+[data-theme='dark'] body[data-zone='echoes'] .uep-login-mask {
+  --uep-mask-accent: var(--echoes-atmo);
+}
+[data-theme='dark'] body[data-zone='visuals'] .uep-login-mask {
+  --uep-mask-accent: var(--visuals-atmo);
+}
+[data-theme='dark'] body[data-zone='concepts'] .uep-login-mask {
+  --uep-mask-accent: var(--concepts-atmo);
+}
+[data-theme='dark'] body[data-zone='storage'] .uep-login-mask {
+  --uep-mask-accent: var(--storage-atmo);
+}
+
+.uep-login-mask:hover,
+.uep-login-mask:focus-visible {
+  color: var(--ink, #2a2620);
+}
+
+.uep-login-mask:focus-visible {
+  outline: 2px solid var(--uep-mask-accent);
+  outline-offset: 2px;
+}
+
+.uep-login-mask__seal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.uep-login-mask__glyph {
+  flex: 0 0 auto;
+}
+
+.uep-login-mask__text {
+  white-space: nowrap;
+}
+
+/* ── row：樹與清單列 ── */
+.uep-login-mask--row {
+  width: 100%;
+  min-height: 2rem;
+  gap: 0.6rem;
+  padding: 0.3rem 0.75rem;
+}
+
+.uep-login-mask__rule {
+  flex: 1;
+  min-width: 1.5rem;
+  border-top: 1px dashed color-mix(in srgb, currentColor 40%, transparent);
+  transition: border-color 0.2s ease;
+}
+
+.uep-login-mask--row:hover,
+.uep-login-mask--row:focus-visible {
+  background: color-mix(in srgb, var(--uep-mask-accent) 8%, transparent);
+}
+
+.uep-login-mask:hover .uep-login-mask__rule,
+.uep-login-mask:focus-visible .uep-login-mask__rule {
+  border-top-style: solid;
+  border-top-color: var(--uep-mask-accent);
+}
+
+/* ── card：格狀與卡片 ──
+   雙 class：卡片也會帶各區版位 class，框線與底色以遮罩為準 */
+.uep-login-mask.uep-login-mask--card {
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.75rem;
+  min-height: 6rem;
+  width: 100%;
+  padding: 1rem;
+  border: 1px solid var(--hairline, rgba(31, 27, 20, 0.14));
+  background: color-mix(in srgb, currentColor 3%, transparent);
+  color: var(--ink-soft, #5c5749);
+  text-align: center;
+}
+
+.uep-login-mask.uep-login-mask--card:hover,
+.uep-login-mask.uep-login-mask--card:focus-visible {
+  border-color: var(--uep-mask-accent);
+  color: var(--ink, #2a2620);
+}
+
+.uep-login-mask--card .uep-login-mask__seal {
+  width: 32px;
+  height: 32px;
+  border: 1px solid color-mix(in srgb, currentColor 35%, transparent);
+  border-radius: 50%;
+  transition: border-color 0.2s ease;
+}
+
+.uep-login-mask--card:hover .uep-login-mask__seal,
+.uep-login-mask--card:focus-visible .uep-login-mask__seal {
+  border-color: var(--uep-mask-accent);
+}
+
+.uep-login-mask--card .uep-login-mask__rule {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .uep-login-mask,
+  .uep-login-mask__rule,
+  .uep-login-mask__seal {
+    transition: none;
+  }
+}

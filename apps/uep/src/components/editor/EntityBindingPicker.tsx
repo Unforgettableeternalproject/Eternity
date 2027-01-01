@@ -21,6 +21,7 @@
 import { useEffect, useState } from 'react';
 
 import type { EntityBindings } from '../concepts/types';
+import { adminRead } from '../../lib/adminPageRead';
 
 /**
  * 「不指定」選項的 `<select>` value。
@@ -60,7 +61,7 @@ function loadBindingOptions(
   let cached = bindingOptionCache[zone];
   if (!cached) {
     cached = (async () => {
-      const res = await fetch(`/api/${zone}/entity-index`);
+      const res = await adminRead(`/api/${zone}/entity-index`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as {
         ok?: boolean;

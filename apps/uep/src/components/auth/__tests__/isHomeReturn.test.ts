@@ -30,7 +30,7 @@ describe('isHomeReturn', () => {
     expect(isHomeReturn('/history?x=/')).toBe(false);
   });
 
-  it('空字串當主頁：sanitizeReturn 之後不該出現，但落到這裡時放行比擋掉安全', () => {
+  it('空字串當主頁：safeReturnPath 之後不該出現，但落到這裡時放行比擋掉安全', () => {
     expect(isHomeReturn('')).toBe(true);
   });
 });

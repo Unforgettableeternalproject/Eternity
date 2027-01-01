@@ -76,6 +76,8 @@ export function resolveZoneEmptyState<T extends PresenceNode>(
   nodes: readonly T[],
   isUnlocked: (node: T) => boolean
 ): ZoneEmptyKind | null {
+  // 訪客遮罩本身就是要呈現的內容，不可被告示牌蓋掉
+  if (nodes.some((node) => node.metadata?.loginRequired === true)) return null;
   return resolveEmptyStateFromCounts(countPresence(nodes, isUnlocked));
 }
 

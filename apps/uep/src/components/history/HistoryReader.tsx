@@ -33,6 +33,7 @@ import {
   isHidden,
   isLocked,
   getLockKind,
+  isLoginMask,
   isProgressionChainHidden,
 } from '../zone/contentVisibility';
 import {
@@ -104,6 +105,11 @@ import type {
 import { fromContentBlock } from '../editor/homepage/types';
 import { renderHistoryBlocks } from './renderHistoryBlocks';
 import { getApiBase } from '../../lib/apiBase';
+import { contentFetch } from '../../lib/contentFetch';
+import { useGuestView } from '../../lib/useGuestView';
+import { isGuestPresentation, requestLogin } from '../../lib/viewerState';
+import LoginMask from '../ui/LoginMask';
+import type { LockKind } from '../zone/contentVisibility';
 
 type PageStatus = 'synced' | 'modified' | 'local_only';
 type PageType =
@@ -269,7 +275,7 @@ function resolveInternalLink(
   const scoped = pages.find(
     (p) =>
       p.id.startsWith(scopePrefix) &&
-      (p.id.endsWith(`/${clean}`) || p.slug === clean)
+      (p.id.endsWith(`/${clean}`) || (!!p.slug && p.slug === clean))
   );
   if (scoped) return scoped;
 
@@ -279,7 +285,7 @@ function resolveInternalLink(
     pages.find(
       (p) =>
         p.id.startsWith(dirPrefix) &&
-        (p.id.endsWith(`/${clean}`) || p.slug === clean)
+        (p.id.endsWith(`/${clean}`) || (!!p.slug && p.slug === clean))
     ) || null
   );
 }
@@ -333,6 +339,7 @@ export default function HistoryReader() {
   // 進度需先於 echo spot handler 建立：spot 授旗永遠執行，但播放/提示卡
   // 受 echoes 島掛載與 spoiler 狀態守門。
   const progress = useProgress();
+  const guest = useGuestView();
   // entity 嵌入的條目級可點守門（「可點 ⟺ terminal 查得到內容」不變量）
   const isEntityRefUnlocked = useEntityRefUnlockChecker(progress);
   // 文內 entity 嵌入拖進展開的便條島 → 建立一張寫著該 entity 正名的便條
@@ -363,7 +370,7 @@ export default function HistoryReader() {
    * 語意，掃描線不該自己重算一份。
    */
   const fogApplies = useMemo(() => {
-    if (!currentId) return false;
+    if (!currentId || guest) return false;
     const found = findNodeWithParent(tree, currentId);
     if (!found) return false;
     return isFogApplicable(
@@ -371,7 +378,7 @@ export default function HistoryReader() {
       found.parent?.metadata ?? null,
       progress.view
     );
-  }, [currentId, tree, progress.view]);
+  }, [currentId, tree, progress.view, guest]);
 
   /**
    * 迷霧線的推進取樣（S10-2）。
@@ -382,6 +389,11 @@ export default function HistoryReader() {
    */
   const fogAppliesRef = useRef(false);
   fogAppliesRef.current = fogApplies;
+  /** 文章內容是否已在畫面上；載入佔位與書籤儀式頁的捲動尺寸不能拿來取樣 */
+  const articleReadyRef = useRef(false);
+  articleReadyRef.current = Boolean(
+    articleHtml && !contentLoading && !contentError && !bookmarkGateOpen
+  );
   const lastFogSampleAtRef = useRef(0);
   /**
    * 記憶體中的迷霧線累積值——速率積分的基準，**不能**用持久化的
@@ -404,6 +416,8 @@ export default function HistoryReader() {
       clearTimeout(fogCatchupTimerRef.current);
       fogCatchupTimerRef.current = null;
     }
+    // 必須在記錄取樣時間之前返回，否則進頁第一次不限速的額度會被耗掉
+    if (!articleReadyRef.current) return;
     const pageId = currentIdRef.current;
     const el = scrollRef.current;
     const now = performance.now();
@@ -819,6 +833,7 @@ export default function HistoryReader() {
       !contentLoading &&
       !contentError &&
       !bookmarkGateOpen &&
+      !guest &&
       progress.view !== 'observer'
     ),
     // echo spot 插播、visual clue 切圖 gate 與訖點共用同一條掃描線
@@ -922,7 +937,7 @@ export default function HistoryReader() {
   // 才拿得到祖先鏈。
   useSubpageTitle(currentPage?.title ?? null, {
     trail: currentId
-      ? (ancestorMap.get(currentId) ?? []).map((n) => n.title)
+      ? (ancestorMap.get(currentId) ?? []).map((n) => n.title).filter(Boolean)
       : [],
   });
   // pageId → node 索引（進度鏈隱藏判定用）
@@ -1006,6 +1021,21 @@ export default function HistoryReader() {
     currentIndex >= 0 && currentIndex < readablePages.length - 1
       ? readablePages[currentIndex + 1]
       : null;
+  // 訪客：閱讀順序上的下一個項目若是遮罩，「下一篇」就指向它（需要登入）
+  const followingNode =
+    currentIndex >= 0
+      ? flatPages
+          .slice(flatPages.findIndex((page) => page.id === currentId) + 1)
+          .find(
+            (page) =>
+              page.pageType !== 'page' &&
+              // 底下還有可讀子頁的容器不算阻擋
+              !(isLoginMask(page) && page.children?.length) &&
+              (isLoginMask(page) ||
+                !isLocked(page, progress, page.id, progressTree))
+          )
+      : undefined;
+  const nextIsMasked = !!followingNode && isLoginMask(followingNode);
   const passageNode =
     pageLevelNodes.find((page) => page.id === 'history/passage') ||
     pageLevelNodes[0] ||
@@ -1057,6 +1087,12 @@ export default function HistoryReader() {
           }
           const target = readablePages.find((p) => p.id === fullId);
           if (target) void loadPage(target, false);
+          else if (isGuestPresentation()) {
+            // 存根沒有 slug，查不到時交給 Worker 判定是否需要登入
+            void contentFetch(`${API_BASE}/api/content/${fullId}`, undefined, {
+              loginPrompt: true,
+            }).finally(() => setNavPending(false));
+          }
         },
       },
     ],
@@ -1065,7 +1101,9 @@ export default function HistoryReader() {
       setCurrentPage(null);
       setArticleHtml('');
     },
-    treeReady: tree.length > 0 && readablePages.length > 0,
+    treeReady:
+      tree.length > 0 &&
+      (readablePages.length > 0 || flatPages.some(isLoginMask)),
     setBootNavPending: setNavPending,
   });
 
@@ -1096,7 +1134,7 @@ export default function HistoryReader() {
   // 節點狀態轉換動畫：追蹤上次 render 時每個節點的可見鎖定態，
   // progress 變化後比對觸發「露出」與「解鎖」入場動畫。第一次
   // mount 建立基線（不觸發動畫，避免頁面初載時整片亮起）。
-  type NodeStatus = 'hidden' | 'progression' | 'flag' | 'static' | 'open';
+  type NodeStatus = 'hidden' | LockKind | 'open';
   const prevStatuses = useRef<Map<string, NodeStatus>>(new Map());
   const [revealAnim, setRevealAnim] = useState<Set<string>>(new Set());
   const [unlockAnim, setUnlockAnim] = useState<Set<string>>(new Set());
@@ -1140,7 +1178,7 @@ export default function HistoryReader() {
 
   // 載入首頁區塊資料，完成後通知 boot hook 解除動畫
   useEffect(() => {
-    fetch(`${API_BASE}/api/content/history/homepage`)
+    contentFetch(`${API_BASE}/api/content/history/homepage`)
       .then((r) => (r.ok ? r.json() : null))
       .then((json: any) => {
         if (!json?.ok || !json.data?.content) return;
@@ -1200,7 +1238,7 @@ export default function HistoryReader() {
     setTreeError(null);
 
     try {
-      const res = await fetch(`${API_BASE}/api/content/history/tree`);
+      const res = await contentFetch(`${API_BASE}/api/content/history/tree`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as {
         ok: boolean;
@@ -1220,7 +1258,9 @@ export default function HistoryReader() {
   }
 
   async function fetchPageById(id: string) {
-    const res = await fetch(`${API_BASE}/api/content/${id}`);
+    const res = await contentFetch(`${API_BASE}/api/content/${id}`, undefined, {
+      loginPrompt: true,
+    });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const json = (await res.json()) as {
       ok: boolean;
@@ -1235,6 +1275,10 @@ export default function HistoryReader() {
     // 閘門守衛：所有導航路徑（tree、zone tabs、文內連結、breadcrumb、
     // prev/next、deep link）都收斂到這裡，鎖定頁一律擋下。
     // tree/prev/next 各自有 UI 層排除，這裡是統一的最後防線。
+    if (isLoginMask(node)) {
+      requestLogin();
+      return;
+    }
     if (isLocked(node, progress, node.id, progressTree)) return;
 
     // 遺落的書籤：條目浮現時導航到「其他」頁面 = 忽視 → 消失並重置機率
@@ -1500,7 +1544,12 @@ export default function HistoryReader() {
         }
 
         const hasChildren = children.length > 0;
-        const isExpanded = expanded.has(node.id) || Boolean(query.trim());
+        const masked = isLoginMask(node);
+        const isExpanded =
+          // 遮罩容器底下的公開頁要直接看得到
+          (masked && hasChildren) ||
+          expanded.has(node.id) ||
+          Boolean(query.trim());
         const isCurrent = node.id === currentId;
         // 鎖定三態：static 原樣🔒 / progression 標題模糊 / flag 標題遮蔽
         const lockKind = getLockKind(node, progress, node.id, progressTree);
@@ -1508,6 +1557,26 @@ export default function HistoryReader() {
         // 鎖定容器不展開子樹（子節點已於下方 render 中 guard），
         // 一併收起 chevron 免得只按下無反應。
         const showChevron = hasChildren && !nodeLocked;
+
+        if (masked) {
+          return (
+            <div className="history-tree-item" data-depth={depth} key={node.id}>
+              <div className="history-tree-row">
+                <span className="history-tree-spacer" />
+                <LoginMask
+                  variant="row"
+                  className="history-tree-mask"
+                  style={{ paddingLeft: `${Math.min(depth, 5) * 10 + 8}px` }}
+                />
+              </div>
+              {hasChildren && (
+                <div className="history-tree-children">
+                  {renderTree(children, depth + 1)}
+                </div>
+              )}
+            </div>
+          );
+        }
 
         const revealed = revealAnim.has(node.id);
         const unlocked = unlockAnim.has(node.id);
@@ -1640,7 +1709,7 @@ export default function HistoryReader() {
           ...(ancestorMap.get(currentId) || []),
           flatPages.find((page) => page.id === currentId),
         ].filter(Boolean) as PageTreeNode[]
-      ).filter((page) => page.pageType !== 'page')
+      ).filter((page) => page.pageType !== 'page' && !isLoginMask(page))
     : [];
 
   // Zone 分頁目錄（從 metadata.zoneTabs 讀取）
@@ -1913,6 +1982,14 @@ export default function HistoryReader() {
                           return (
                             <div key={block.id} className="history-arch-grid">
                               {archNodes.map((node, index) => {
+                                if (isLoginMask(node)) {
+                                  return (
+                                    <LoginMask
+                                      key={node.id}
+                                      className="history-arch-card"
+                                    />
+                                  );
+                                }
                                 const card = cards[index];
                                 const isLocked = card && card.state !== 'open';
                                 return (
@@ -2225,12 +2302,17 @@ export default function HistoryReader() {
                       : null
                   }
                   next={
-                    nextPage
+                    nextIsMasked
                       ? {
-                          title: nextPage.title,
-                          onClick: () => void loadPage(nextPage),
+                          title: '需要登入',
+                          onClick: () => requestLogin(),
                         }
-                      : null
+                      : nextPage
+                        ? {
+                            title: nextPage.title,
+                            onClick: () => void loadPage(nextPage),
+                          }
+                        : null
                   }
                   accentColor="var(--history-main)"
                 />

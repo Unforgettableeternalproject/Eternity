@@ -120,21 +120,41 @@ test.describe('不存在的路徑', () => {
     await expect(page.locator('.uep-nf__plate')).toBeVisible();
   });
 
-  test('404 頁兩種變體必有其一，且互斥', async ({ page }) => {
-    await page.goto('/nonexistent-zone');
-    await page.waitForLoadState('domcontentloaded');
-    // 立繪是機率彩蛋（預設 10%），所以不能寫死其中一種
-    const titleCount = await page.locator('.uep-nf__title').count();
-    const artCount = await page.locator('.uep-nf__art').count();
-    expect(titleCount + artCount).toBe(1);
-    if (titleCount === 1) {
-      await expect(page.locator('.uep-nf__title')).toHaveText('觀測失效');
-      await expect(page.locator('.uep-nf__sub')).toBeVisible();
-    } else {
-      // 立繪版不重複講同一件事——字樣讓位給圖
-      await expect(page.locator('.uep-nf__art img')).toBeVisible();
-    }
-  });
+  // 立繪是機率彩蛋，用站台設定把機率釘在兩端，兩種變體各驗一次
+  const variants = [
+    { variant: 'text', chancePct: 0 },
+    { variant: 'art', chancePct: 100 },
+  ];
+
+  for (const { variant, chancePct } of variants) {
+    test(`404 頁變體互斥：${variant}`, async ({ page }) => {
+      // 全域值供擲骰直接讀取；快取讓站台設定初始化時不會用伺服器值蓋掉它
+      await page.addInitScript((pct) => {
+        const settings = { 'protection.noChancePct': pct };
+        Object.assign(window, { __uepSettings: settings });
+        sessionStorage.setItem(
+          'uep-settings-v1',
+          JSON.stringify({ at: Date.now(), settings })
+        );
+      }, chancePct);
+      await page.goto('/nonexistent-zone');
+
+      // SSR 一律是文字版，擲骰完成後才能斷言
+      const root = page.locator('.uep-nf[data-settled]');
+      await expect(root).toHaveAttribute('data-variant', variant);
+
+      if (variant === 'text') {
+        await expect(page.locator('.uep-nf__title')).toHaveText('觀測失效');
+        await expect(page.locator('.uep-nf__sub')).toBeVisible();
+        await expect(page.locator('.uep-nf__art')).toHaveCount(0);
+      } else {
+        // 立繪版不重複講同一件事——字樣讓位給圖
+        await expect(page.locator('.uep-nf__art img')).toBeVisible();
+        await expect(page.locator('.uep-nf__title')).toHaveCount(0);
+        await expect(page.locator('.uep-nf__sub')).toHaveCount(0);
+      }
+    });
+  }
 
   test('404 頁的返回入口真的走得回首頁', async ({ page }) => {
     await page.goto('/nonexistent-zone');

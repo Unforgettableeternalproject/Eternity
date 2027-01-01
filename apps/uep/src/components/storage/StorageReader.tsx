@@ -19,7 +19,7 @@ import { useScrollMemory } from '../zone/useScrollMemory';
 import ZoneBootArt from '../zone/ZoneBootArt';
 import { useZoneBootReady } from '../zone/useZoneBootReady';
 import { useZoneRouter, pushUrl, clearUrl } from '../zone/useZoneRouter';
-import { isHidden, isLocked } from '../zone/contentVisibility';
+import { isHidden, isLocked, isLoginMask } from '../zone/contentVisibility';
 import {
   isHiddenFromReader,
   isInHiddenClearing,
@@ -48,6 +48,9 @@ import {
 } from '../../islands/unlockRitual';
 import StorageLoneNote from './StorageLoneNote';
 import { useSubpageTitle } from '../../utils/useSubpageTitle';
+import { contentFetch } from '../../lib/contentFetch';
+import { useGuestView } from '../../lib/useGuestView';
+import LoginMask from '../ui/LoginMask';
 
 // ──────────────────────────────────────────────────────────────────
 // 型別
@@ -295,6 +298,7 @@ function WindowSvg() {
 // 主元件
 // ──────────────────────────────────────────────────────────────────
 export default function StorageReader() {
+  const guest = useGuestView();
   // === 進度狀態（對話 gate：gate 未通過的條目整張不存在）===
   const progress = useProgress();
   // auth 純訂閱重渲染——純潔者限定要看登入身分，而 auth 變化不保證觸發
@@ -400,7 +404,7 @@ export default function StorageReader() {
   }, []);
 
   useEffect(() => {
-    fetch(`${API_BASE}/api/content/storage/homepage`)
+    contentFetch(`${API_BASE}/api/content/storage/homepage`)
       .then((r) => (r.ok ? r.json() : null))
       .then((json: any) => {
         if (!json?.ok || !json.data?.content) return;
@@ -437,7 +441,7 @@ export default function StorageReader() {
     setTreeLoading(true);
     setTreeError(null);
     try {
-      const res = await fetch(`${API_BASE}/api/content/storage/tree`);
+      const res = await contentFetch(`${API_BASE}/api/content/storage/tree`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || 'API returned ok=false');
@@ -451,7 +455,11 @@ export default function StorageReader() {
 
   async function fetchPageData(slug: string): Promise<Page | null> {
     try {
-      const res = await fetch(`${API_BASE}/api/content/storage/${slug}`);
+      const res = await contentFetch(
+        `${API_BASE}/api/content/storage/${slug}`,
+        undefined,
+        { loginPrompt: true }
+      );
       const json = await res.json();
       if (json.ok && json.data) {
         const page = json.data;
@@ -538,7 +546,8 @@ export default function StorageReader() {
           n.children?.some((c) => c.id === node.id)
         );
         if (parent && parent.pageType === 'clearing') {
-          setActiveClearingId(parent.slug);
+          // 不公開的房間沒有 slug，改由條目 id 取得
+          setActiveClearingId(parent.slug || node.id.split('/')[1] || null);
         }
       }
       setView('reading');
@@ -665,7 +674,19 @@ export default function StorageReader() {
                         progress
                       )
                     : [];
-                  const stuffCount = roomStuff.length;
+                  const stuffCount = roomStuff.filter(
+                    (c) => !isLoginMask(c)
+                  ).length;
+                  // 目標房間不公開時 Worker 會清掉 slug
+                  if (guest && !area.slug) {
+                    return (
+                      <LoginMask
+                        key={`masked-room-${i}`}
+                        className="sto-room-node"
+                        style={{ gridArea: pos.gridArea }}
+                      />
+                    );
+                  }
                   const openCount = roomStuff.filter(
                     (c) => !isLocked(c)
                   ).length;
@@ -697,11 +718,41 @@ export default function StorageReader() {
     }
   }
 
+  /** 房間不公開但裡面仍公開的條目：地圖進不去，在首頁直接列出 */
+  function renderOpenEntriesInMaskedRooms(roomId?: string | null) {
+    const open = clearingNodes
+      .filter(isLoginMask)
+      .flatMap((c) =>
+        (c.children || []).filter(
+          (e) =>
+            e.pageType === 'stuff' &&
+            !isLoginMask(e) &&
+            (!roomId || e.id.startsWith(`storage/${roomId}/`))
+        )
+      );
+    if (open.length === 0) return null;
+    return (
+      <div className="sto-lognote-list">
+        {open.map((entry) => (
+          <button
+            key={entry.id}
+            type="button"
+            className="sto-lognote-card"
+            onClick={() => navigateToPage(entry.slug)}
+          >
+            <div className="sto-crate-title">{entry.title}</div>
+          </button>
+        ))}
+      </div>
+    );
+  }
+
   function renderLanding() {
     return (
       <section className="sto-landing">
         <div className="sto-landing-inner">
           {homepageBlocks.map((block, i) => renderHomepageBlock(block, i))}
+          {renderOpenEntriesInMaskedRooms()}
           {treeLoading && (
             <ZoneStateDisplay kind="loading" message="正在讀取目錄..." />
           )}
@@ -722,6 +773,15 @@ export default function StorageReader() {
   // ══════════════════════════════════════════════════════════════════
   function renderClearing() {
     const cNode = clearingNodes.find((n) => n.slug === activeClearingId);
+    // 不公開的房間只剩沒有 slug 的存根：呈現遮罩與裡面仍公開的條目
+    if (!cNode && guest && clearingNodes.some(isLoginMask)) {
+      return (
+        <div className="sto-clearing-page">
+          <LoginMask />
+          {renderOpenEntriesInMaskedRooms(activeClearingId)}
+        </div>
+      );
+    }
     if (!cNode || isHidden(cNode))
       return <ZoneStateDisplay kind="not-found" message="找不到此區域" large />;
     const meta = cNode.metadata || {};
@@ -790,7 +850,7 @@ export default function StorageReader() {
         {/* 統計 */}
         <div className="sto-clearing-stats">
           {labelEn.toLowerCase()} · {entries.filter((e) => !isLocked(e)).length}
-          /{entries.length} entries
+          /{entries.filter((e) => !isLoginMask(e)).length} entries
         </div>
 
         <div className="sto-gradient-line" />
@@ -908,9 +968,14 @@ export default function StorageReader() {
 
   // ── Clearing 入口卡片：boxes（紙箱風格）───────────────────────────
   function renderBoxesEntries(entries: PageTreeNode[]) {
+    let number = 0;
     return (
       <div className="sto-crate-grid">
         {entries.map((entry, i) => {
+          if (isLoginMask(entry)) {
+            return <LoginMask key={entry.id} />;
+          }
+          number += 1;
           const locked = isLocked(entry);
           const tilt = [-1.3, 0.8, -0.6, 1.4][i % 4];
           return (
@@ -927,7 +992,7 @@ export default function StorageReader() {
               />
               {!locked && (
                 <div className="sto-crate-label">
-                  EP · {String(i + 1).padStart(2, '0')}
+                  EP · {String(number).padStart(2, '0')}
                 </div>
               )}
               <div className="sto-crate-date">
@@ -1036,6 +1101,9 @@ export default function StorageReader() {
     return (
       <div className="sto-lognote-list">
         {entries.map((entry) => {
+          if (isLoginMask(entry)) {
+            return <LoginMask key={entry.id} />;
+          }
           const locked = isLocked(entry);
           return (
             <button
@@ -1094,9 +1162,14 @@ export default function StorageReader() {
   // ── Clearing 入口卡片：extras（資料夾風格）─────────────────────────
   function renderExtrasEntries(entries: PageTreeNode[]) {
     const offsets = [-1.2, 0.6, -0.4, 1.1, -0.8];
+    let number = 0;
     return (
       <div className="sto-folder-stack">
         {entries.map((entry, i) => {
+          if (isLoginMask(entry)) {
+            return <LoginMask key={entry.id} />;
+          }
+          number += 1;
           const locked = isLocked(entry);
           const tilt = offsets[i % offsets.length];
           return (
@@ -1111,13 +1184,13 @@ export default function StorageReader() {
                 <span className="sto-folder-tab-label">
                   {typeof entry.metadata?.mood === 'string'
                     ? entry.metadata.mood
-                    : `FILE ${String(i + 1).padStart(2, '0')}`}
+                    : `FILE ${String(number).padStart(2, '0')}`}
                 </span>
               </div>
               <div className="sto-folder-body">
                 <div className="sto-folder-header">
                   <span className="sto-folder-num">
-                    #{String(i + 1).padStart(2, '0')}
+                    #{String(number).padStart(2, '0')}
                   </span>
                   <span className="sto-folder-date">
                     {typeof entry.metadata?.date === 'string'
@@ -1440,7 +1513,11 @@ export default function StorageReader() {
               activeClearingId && navigateToClearing(activeClearingId)
             }
           >
-            ← 返回「{cNode?.title || activeClearingId}」
+            {`← 返回「${
+              cNode?.title ||
+              CLEARINGS.find((c) => c.slug === activeClearingId)?.label ||
+              activeClearingId
+            }」`}
           </button>
         </div>
       </div>

@@ -19,6 +19,7 @@ import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 
 import './WelcomeCeremony.css';
+import { useRestrictionOn } from '../../lib/useGuestView';
 
 interface Props {
   alias: string;
@@ -43,6 +44,11 @@ const GREETING: Record<Props['kind'], string> = {
 };
 
 export default function WelcomeCeremony({ alias, kind, onDone }: Props) {
+  const restrictionOn = useRestrictionOn();
+  const greeting =
+    kind === 'logout' && restrictionOn
+      ? '記錄已闔上。訪客不保存足跡。'
+      : GREETING[kind];
   useEffect(() => {
     const reduced =
       typeof window !== 'undefined' &&
@@ -58,7 +64,7 @@ export default function WelcomeCeremony({ alias, kind, onDone }: Props) {
       className={`uep-welcome${kind === 'logout' ? ' uep-welcome--logout' : ''}`}
       role="status"
       aria-live="polite"
-      aria-label={`${GREETING[kind]}，${alias}`}
+      aria-label={`${greeting}，${alias}`}
     >
       <div className="uep-welcome__veil" />
 
@@ -71,7 +77,7 @@ export default function WelcomeCeremony({ alias, kind, onDone }: Props) {
 
         <div className="uep-welcome__kicker">{KICKER[kind]}</div>
         <div className="uep-welcome__alias">{alias}</div>
-        <div className="uep-welcome__greeting">{GREETING[kind]}</div>
+        <div className="uep-welcome__greeting">{greeting}</div>
 
         <div
           className="uep-welcome__rule uep-welcome__rule--bottom"

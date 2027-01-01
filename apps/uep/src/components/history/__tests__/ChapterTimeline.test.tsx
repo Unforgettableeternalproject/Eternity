@@ -445,3 +445,38 @@ describe('ChapterTimeline — Arc 頁列 section', () => {
     expect(screen.getByText('節一')).toBeInTheDocument();
   });
 });
+
+describe('ChapterTimeline — 訪客遮罩', () => {
+  it('遮罩存根呈現為「需要登入」且不觸發導航', () => {
+    const chapter: TestNode = {
+      id: 'ch1',
+      title: '章',
+      pageType: 'chapter',
+      metadata: {},
+      children: [
+        {
+          id: 'masked-1',
+          title: '',
+          pageType: 'arc',
+          metadata: { loginRequired: true },
+        },
+      ],
+    };
+    const { adapter, resolve } = makeAdapter([chapter]);
+    const onNavigate = vi.fn();
+    render(
+      <ChapterTimeline
+        containerNode={chapter}
+        childType="arc"
+        progress={createInitialState()}
+        progressTree={adapter}
+        resolvePageById={resolve}
+        onNavigate={onNavigate}
+      />
+    );
+    fireEvent.click(
+      screen.getByRole('button', { name: '需要登入才能閱讀的內容' })
+    );
+    expect(onNavigate).not.toHaveBeenCalled();
+  });
+});

@@ -3,6 +3,7 @@ import DesignLayout from '../../layouts/DesignLayout.astro';
 import { getApiBase, TEST_MODE_COOKIE_NAME } from '../../lib/apiBase';
 import { ADMIN_JWT_COOKIE, adminAuthHeaders } from '../../lib/adminPageRead';
 import AdminTestModeControl from '../../components/admin/AdminTestModeControl';
+import PublicRefsStatus from '../../components/editor/PublicRefsStatus';
 
 export const prerender = false;
 
@@ -459,6 +460,13 @@ const dateStr = `${now.getMonth() + 1}/${now.getDate()}`;
               <div class="adm-tool-sub">文字 · 區域介紹</div>
             </div>
           </a>
+          <a href="/admin/visibility" class="adm-tool-card">
+            <span class="adm-tool-icon">◐</span>
+            <div>
+              <div class="adm-tool-name">公開設定</div>
+              <div class="adm-tool-sub">訪客看得到什麼</div>
+            </div>
+          </a>
           <a href="/admin/users" class="adm-tool-card">
             <span class="adm-tool-icon">
               <svg
@@ -506,6 +514,7 @@ const dateStr = `${now.getMonth() + 1}/${now.getDate()}`;
       </div>
     </main>
   </div>
+  <PublicRefsStatus client:load />
 </DesignLayout>
 
 <!-- Tab 切換邏輯 -->

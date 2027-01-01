@@ -56,6 +56,9 @@
     "db:migrate:local": "pnpm --filter content-api-worker db:migrate:local",
     "db:migrate:remote": "pnpm --filter content-api-worker db:migrate:remote",
     "db:migrate:test": "pnpm --filter content-api-worker db:migrate:test",
+    "db:repair-public-refs:local": "node scripts/repair-public-refs.mjs --local",
+    "db:repair-public-refs:test": "node scripts/repair-public-refs.mjs --test",
+    "db:repair-public-refs:remote": "node scripts/repair-public-refs.mjs --remote",
     "perf": "node scripts/perf-measure.mjs",
     "perf:desktop": "node scripts/perf-measure.mjs --profile=desktop"
   },

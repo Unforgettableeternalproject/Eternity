@@ -15,6 +15,7 @@ import { UploadSpinner } from './UploadSpinner';
 import { isSamePagePath } from '../../lib/pagePath';
 import type { GateCondition } from '../../progress';
 import type { ImageDisplayState } from '../../visuals';
+import { adminRead } from '../../lib/adminPageRead';
 
 // ──────────────────────────────────────────────────────────────
 //  型別定義
@@ -386,7 +387,9 @@ export default function VisualsEditorBody({
   useEffect(() => {
     const controller = new AbortController();
     setKeyCheckStatus('loading');
-    fetch(`${apiBase}/api/content/visuals/tree`, { signal: controller.signal })
+    adminRead(`${apiBase}/api/content/visuals/tree`, {
+      signal: controller.signal,
+    })
       .then((response) => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json();

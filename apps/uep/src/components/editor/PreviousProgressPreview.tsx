@@ -9,7 +9,7 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { isRedactedMetadata } from '../../lib/adminPageRead';
+import { isRedactedMetadata, adminRead } from '../../lib/adminPageRead';
 import {
   renderHistoryBlocks,
   type HistoryContentBlock,
@@ -82,7 +82,7 @@ export default function PreviousProgressPreview({
     const ctrl = new AbortController();
 
     const load = async () => {
-      const treeRes = await fetch(`${apiBase}/api/content/history/tree`, {
+      const treeRes = await adminRead(`${apiBase}/api/content/history/tree`, {
         signal: ctrl.signal,
       });
       const treeJson = (await treeRes.json()) as {
@@ -102,7 +102,7 @@ export default function PreviousProgressPreview({
         return;
       }
 
-      const pageRes = await fetch(`${apiBase}/api/content/${prev.id}`, {
+      const pageRes = await adminRead(`${apiBase}/api/content/${prev.id}`, {
         signal: ctrl.signal,
       });
       const pageJson = (await pageRes.json()) as {

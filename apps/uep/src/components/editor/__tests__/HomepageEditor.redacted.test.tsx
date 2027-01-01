@@ -8,7 +8,10 @@ import { render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { REDACTED_STUB_ERROR } from '../../../lib/adminPageRead';
+import {
+  NON_ADMIN_VIEW_ERROR,
+  REDACTED_STUB_ERROR,
+} from '../../../lib/adminPageRead';
 import HomepageEditor from '../homepage/HomepageEditor';
 
 const originalFetch = globalThis.fetch;
@@ -76,5 +79,20 @@ describe('HomepageEditor 存根保護網', () => {
     await waitFor(() =>
       expect(screen.getByRole('button', { name: /儲存/ })).not.toBeDisabled()
     );
+  });
+});
+
+describe('HomepageEditor 訪客視圖保護網', () => {
+  it('讀到訪客視圖時顯示錯誤並鎖住存檔', async () => {
+    const calls = mockFetch({
+      ok: true,
+      viewer: 'guest',
+      data: { title: '首頁', content: [], metadata: {} },
+    });
+    renderEditor();
+
+    expect(await screen.findByText(NON_ADMIN_VIEW_ERROR)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /儲存/ })).toBeDisabled();
+    expect(calls.every((c) => (c.init?.method ?? 'GET') === 'GET')).toBe(true);
   });
 });

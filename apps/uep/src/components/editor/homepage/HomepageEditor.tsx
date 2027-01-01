@@ -15,8 +15,12 @@ import BlockEditor from './BlockEditor';
 import {
   isRedactedMetadata,
   REDACTED_STUB_ERROR,
+  adminRead,
+  isRejectedView,
+  NON_ADMIN_VIEW_ERROR,
 } from '../../../lib/adminPageRead';
 import { adminHref } from '../editorHost';
+import { trackPublicRefs } from '../publicRefs';
 
 // ─── Props ───────────────────────────────────────────────────────────────────
 
@@ -81,7 +85,7 @@ export default function HomepageEditor({
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await fetch(`${apiBase}/api/content/${area}/homepage`);
+      const res = await adminRead(`${apiBase}/api/content/${area}/homepage`);
 
       if (res.status === 404) {
         // 尚無首頁內容，從空白開始
@@ -91,7 +95,9 @@ export default function HomepageEditor({
       }
 
       if (!res.ok) {
-        throw new Error(`HTTP ${res.status}`);
+        throw new Error(
+          isRejectedView(res) ? NON_ADMIN_VIEW_ERROR : `HTTP ${res.status}`
+        );
       }
 
       const json = await res.json();
@@ -202,23 +208,27 @@ export default function HomepageEditor({
   // ── 儲存 ──────────────────────────────────────────────────────────────────
 
   const handleSave = useCallback(async () => {
+    // 沒有成功載入就不存：空白的區塊清單會覆蓋掉伺服器上的首頁
+    if (loading || loadError !== null) return;
     setSaveStatus('saving');
     setSaveError(null);
 
     const contentBlocks: ContentBlock[] = blocks.map(toContentBlock);
 
     try {
-      const res = await fetch(`${apiBase}/api/content/${area}/homepage`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          title: `${zoneLabel} 首頁`,
-          content: contentBlocks,
-          pageType: 'homepage',
-          parentId: null,
-          depth: 0,
-        }),
-      });
+      const res = await trackPublicRefs(
+        fetch(`${apiBase}/api/content/${area}/homepage`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: `${zoneLabel} 首頁`,
+            content: contentBlocks,
+            pageType: 'homepage',
+            parentId: null,
+            depth: 0,
+          }),
+        })
+      );
 
       if (!res.ok) {
         const errBody = await res.text();
@@ -236,7 +246,7 @@ export default function HomepageEditor({
       setSaveError(err instanceof Error ? err.message : String(err));
       setSaveStatus('error');
     }
-  }, [apiBase, area, zoneLabel, blocks]);
+  }, [apiBase, area, zoneLabel, blocks, loading, loadError]);
 
   // ── 目前正在編輯的區塊物件 ────────────────────────────────────────────────
 

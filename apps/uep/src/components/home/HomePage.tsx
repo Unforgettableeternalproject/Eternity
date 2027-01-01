@@ -42,6 +42,7 @@ import LobbyUep, { shouldShowLobbyArt } from './LobbyUep';
 const BigMapModal = lazy(() => import('../ui/BigMapModal'));
 import './HomePage.css';
 import { getApiBase } from '../../lib/apiBase';
+import { contentFetch } from '../../lib/contentFetch';
 
 const API_BASE = getApiBase();
 const ZONE_VEIL_DURATION_MS = 1800;
@@ -417,7 +418,7 @@ export default function HomePage({
   // 最近更新
   const [recents, setRecents] = useState<RecentItem[]>([]);
   useEffect(() => {
-    fetch(`${API_BASE}/api/content/recent?limit=5`)
+    contentFetch(`${API_BASE}/api/content/recent?limit=5`)
       .then((r) => r.json())
       .then((json: { ok?: boolean; data?: unknown }) => {
         if (json.ok && Array.isArray(json.data)) setRecents(json.data);
