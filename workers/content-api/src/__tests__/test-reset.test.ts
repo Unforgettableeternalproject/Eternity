@@ -799,6 +799,58 @@ describe('POST /api/test/reset', () => {
     expect(await countRows('uep_flags')).toBe(0);
   });
 
+  it('reset 清掉頁面通知紀錄，保留寄信用量', async () => {
+    await env.CONTENT_DB.batch([
+      env.CONTENT_DB.prepare(
+        "INSERT OR REPLACE INTO mail_notified VALUES ('history/a', 'h', '2000-01-01')"
+      ),
+      env.CONTENT_DB.prepare(
+        "INSERT OR REPLACE INTO mail_daily_usage VALUES ('2000-01-01', 3)"
+      ),
+    ]);
+    const res = await worker.fetch(
+      createRequest('/api/test/reset', {
+        method: 'POST',
+        token: await signWith('super_admin'),
+        body: JSON.stringify({ clearOnly: true }),
+      }),
+      env,
+      ctx
+    );
+    expect(res.status).toBe(200);
+    expect(await countRows('mail_notified')).toBe(0);
+    expect(await countRows('mail_daily_usage')).toBe(1);
+  });
+
+  it('通知紀錄表尚未建立時 reset 照常執行', async () => {
+    const real = env.CONTENT_DB;
+    const CONTENT_DB = {
+      prepare(sql: string) {
+        return real.prepare(
+          sql.replace("name = 'mail_notified'", "name = 'mail_absent'")
+        );
+      },
+      batch: real.batch.bind(real),
+    } as unknown as D1Database;
+    await real
+      .prepare(
+        "INSERT OR REPLACE INTO mail_notified VALUES ('history/a', 'h', '2000-01-01')"
+      )
+      .run();
+    const res = await worker.fetch(
+      createRequest('/api/test/reset', {
+        method: 'POST',
+        token: await signWith('super_admin'),
+        body: JSON.stringify({ clearOnly: true }),
+      }),
+      { ...env, CONTENT_DB },
+      ctx
+    );
+    expect(res.status).toBe(200);
+    expect(await countRows('pages')).toBe(0);
+    expect(await countRows('mail_notified')).toBe(1);
+  });
+
   it('保留系統表格：admin_users / sync_log 未被清', async () => {
     // 先插一筆 admin_user 標記
     await env.CONTENT_DB.prepare(

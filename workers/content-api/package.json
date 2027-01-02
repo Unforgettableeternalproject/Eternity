@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev --port 8788 --var ETERNITY_DEV:true --var UEP_SITE_URL:http://localhost:4321",
+    "dev": "wrangler dev --port 8788 --var ETERNITY_DEV:true --var UEP_SITE_URL:http://localhost:4321 --var API_PUBLIC_URL:http://localhost:8788",
     "deploy": "wrangler deploy",
     "ship": "wrangler deploy",
     "db:migrate:local": "wrangler d1 migrations apply eternity-content --local",

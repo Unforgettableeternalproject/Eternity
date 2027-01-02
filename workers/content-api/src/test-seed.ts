@@ -243,6 +243,17 @@ export async function resetAndSeedTestData(
      **不要**加進 BUSINESS_TABLES（那份清單管的是「從 pages 衍生、seed 會
      種回來」的表，混進使用者資料會讓註解與用途自相矛盾）。 */
   statements.push(db.prepare('DELETE FROM uep_user_notes'));
+  /* 通知紀錄以頁面 id 與內容雜湊對照，pages 重建後一併清掉。campaign、
+     收件紀錄與每日用量是寄信歷史，不隨內容重置。表可能尚未建立，缺表時
+     不加這一句，整批 reset 照常執行。 */
+  const notifiedTable = await db
+    .prepare(
+      "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'mail_notified'"
+    )
+    .first();
+  if (notifiedTable) {
+    statements.push(db.prepare('DELETE FROM mail_notified'));
+  }
 
   for (const row of snapshot.pages) {
     statements.push(

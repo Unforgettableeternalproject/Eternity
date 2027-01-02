@@ -19,6 +19,7 @@
  * 啟用中的訂閱不能改信箱（須先取消）；其他帳號已啟用的信箱不寄驗證信。
  */
 
+import { escapeHtml, trimOrigin } from './mail-content';
 import { createMailer, type Mailer } from './mailer';
 import { base64Url, fromBase64Url, purposeKey } from './media-token';
 import type { ApiResponse, Env, UepSubscriptionRow } from './types';
@@ -153,6 +154,8 @@ export async function issueRejectToken(
 
 interface Reader {
   id: number;
+  username: string;
+  alias: string | null;
   email: string | null;
 }
 
@@ -164,7 +167,7 @@ async function activeReader(
   const payload = await requireReaderJwt(request, env);
   if (!payload) return null;
   return env.CONTENT_DB.prepare(
-    'SELECT id, email FROM uep_users WHERE username = ? AND is_active = 1 AND deleted_at IS NULL'
+    'SELECT id, username, alias, email FROM uep_users WHERE username = ? AND is_active = 1 AND deleted_at IS NULL'
   )
     .bind(payload.sub)
     .first<Reader>();
@@ -199,8 +202,13 @@ async function readEmail(request: Request): Promise<string | null> {
   const body = (await request.json().catch(() => null)) as {
     email?: unknown;
   } | null;
-  if (typeof body?.email !== 'string') return null;
-  const raw = body.email.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
+  return parseEmail(body?.email);
+}
+
+/** 驗證並正規化單一信箱字串；不合法回 null */
+export function parseEmail(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const raw = value.replace(/^[ \t\r\n]+|[ \t\r\n]+$/g, '');
   // 轉小寫之前檢查：部分非 ASCII 字元轉小寫後會變成 ASCII
   if (raw.length > EMAIL_MAX_LENGTH || !/^[!-~]+$/.test(raw)) return null;
   const email = raw.toLowerCase();
@@ -221,6 +229,7 @@ async function sendVerification(
   env: Env,
   mailer: Mailer,
   request: Request,
+  account: string,
   email: string,
   token: string,
   tokenHash: string
@@ -230,13 +239,18 @@ async function sendVerification(
   if (!site || !rejectToken) return false;
 
   const verifyUrl = `${site}/subscription/verify?token=${token}`;
-  const oneClickUrl = `${new URL(request.url).origin}/api/uep/subscription/unsubscribe?token=${rejectToken}`;
+  const apiOrigin =
+    trimOrigin(env.API_PUBLIC_URL) ?? new URL(request.url).origin;
+  const oneClickUrl = `${apiOrigin}/api/uep/subscription/unsubscribe?token=${rejectToken}`;
+  // 收件人不一定是申請的人：註明帳號，並給一個拒收的入口
+  const rejectUrl = `${site}/subscription/unsubscribe?token=${rejectToken}`;
+  const who = `帳號「${account}」申請以這個信箱訂閱 U.E.P 更新通知。`;
   const line = '請開啟下面的連結完成訂閱，連結 48 小時內有效。';
   return mailer.send({
     to: email,
     subject: '確認訂閱 U.E.P 更新通知',
-    text: `${line}\n\n${verifyUrl}\n`,
-    html: `<p>${line}</p>\n<p><a href="${verifyUrl}">確認訂閱</a></p>`,
+    text: `${who}\n${line}\n\n${verifyUrl}\n\n這不是我：${rejectUrl}\n`,
+    html: `<p>${escapeHtml(who)}</p>\n<p>${line}</p>\n<p><a href="${verifyUrl}">確認訂閱</a></p>\n<p><a href="${rejectUrl}">這不是我</a></p>`,
     headers: {
       'List-Unsubscribe': `<${oneClickUrl}>`,
       'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
@@ -332,6 +346,7 @@ async function handleSubscribe(
     env,
     mailer,
     request,
+    reader.alias || reader.username,
     email,
     token,
     tokenHash
@@ -458,9 +473,15 @@ async function handleUnsubscribe(
   );
   if (!row || !valid) return fail('invalid_token', 400, cors);
 
-  // 比對信箱：驗章後信箱被改掉就不動新的訂閱
-  await env.CONTENT_DB.prepare(`${UNSUBSCRIBE_SQL} AND email = ?3`)
-    .bind(new Date().toISOString(), userId, row.email)
+  /* 收到 token 的是信箱本人：同一收件匣在其他帳號的訂閱一併退訂。
+     比對信箱：驗章後這個帳號改了信箱就整個不動。 */
+  await env.CONTENT_DB.prepare(
+    `UPDATE uep_subscriptions
+     SET status = 'unsubscribed', verify_token_hash = NULL, verify_expires_at = NULL, updated_at = ?1
+     WHERE email_hash = ?2 AND status IN ('pending', 'active')
+       AND EXISTS (SELECT 1 FROM uep_subscriptions WHERE user_id = ?3 AND email = ?4)`
+  )
+    .bind(new Date().toISOString(), row.email_hash, userId, row.email)
     .run();
   return ok({ status: 'unsubscribed' }, cors);
 }

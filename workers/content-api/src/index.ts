@@ -108,6 +108,8 @@ import {
   viewerCacheHeaders,
 } from './visibility';
 import { handleVisibilityRoutes } from './admin-visibility';
+import { handleAdminMailRoutes } from './admin-mail';
+import { runScheduledMail } from './mail-delivery';
 import {
   GUEST_ROW_COLS,
   guestList,
@@ -2315,6 +2317,10 @@ export default {
     );
     if (visibilityResponse) return visibilityResponse;
 
+    // ---- 更新通知信後台（只收 admin JWT，自帶授權）----
+    const mailResponse = await handleAdminMailRoutes(path, request, env, cors);
+    if (mailResponse) return mailResponse;
+
     // ---- 內容路由授權檢查 ----
     const isWriteMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
       request.method
@@ -3640,6 +3646,9 @@ export default {
     env: Env,
     ctx: ExecutionContext
   ): Promise<void> {
-    ctx.waitUntil(runScheduledMaintenance(env));
+    // 維護失敗也要續寄通知信
+    ctx.waitUntil(
+      runScheduledMaintenance(env).finally(() => runScheduledMail(env))
+    );
   },
 };

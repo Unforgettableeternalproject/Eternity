@@ -930,6 +930,22 @@ async function handleAdminDeleteUser(
     }
   }
 
+  // 寄送紀錄裡的信箱一併清掉，狀態與統計保留
+  try {
+    await db
+      .prepare(
+        `UPDATE mail_deliveries SET email = NULL WHERE user_id IN
+           (SELECT id FROM uep_users WHERE id = ? AND deleted_at IS NULL AND is_active = 0)`
+      )
+      .bind(userId)
+      .run();
+  } catch (err) {
+    if (!isMissingTable(err, 'mail_deliveries')) {
+      console.error('[uep-admin] 清除寄送紀錄的信箱失敗，帳號未刪除');
+      return json({ ok: false, error: '刪除失敗，請稍後再試' }, 500, cors);
+    }
+  }
+
   /* 只有已停用的帳號可以刪。刪除是清單上最容易點錯的一格，而「先停用、
      確認沒事再刪」讓誤刪需要兩個刻意的動作。停用本身可以直接復原，
      刪除雖然是軟刪但要走另一個端點。 */

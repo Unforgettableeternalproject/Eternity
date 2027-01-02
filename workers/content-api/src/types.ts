@@ -31,6 +31,8 @@ export interface Env {
   ETERNITY_DEV?: string;
   /** 文件站的對外網址，信中的頁面連結以它組成 */
   UEP_SITE_URL?: string;
+  /** 本 Worker 的對外網址，信中的一鍵退訂連結以它組成 */
+  API_PUBLIC_URL?: string;
   /** Resend 的 API key（secret） */
   RESEND_API_KEY?: string;
   /** 寄件者，例如 `名稱 <位址>` */
@@ -312,6 +314,48 @@ export interface UepSubscriptionRow {
   verified_at: string | null;
   consented_at: string | null;
   updated_at: string;
+}
+
+export interface MailCampaignRow {
+  id: string;
+  subject: string;
+  intro: string;
+  items_json: string;
+  status: 'draft' | 'sending' | 'paused' | 'done' | 'cancelled';
+  pause_reason:
+    | 'manual'
+    | 'budget'
+    | 'provider_quota'
+    | 'provider_error'
+    | 'mail_unavailable'
+    | null;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+  confirmed_at: string | null;
+  completed_at: string | null;
+  mail_html: string | null;
+  mail_text: string | null;
+  api_origin: string | null;
+  confirm_nonce: string | null;
+  last_batch_no: number;
+}
+
+export interface MailDeliveryRow {
+  id: number;
+  campaign_id: string;
+  user_id: number;
+  email: string | null;
+  email_hash: string;
+  batch_no: number | null;
+  status: 'queued' | 'sending' | 'sent' | 'failed' | 'skipped' | 'unknown';
+  attempts: number;
+  first_sending_at: string | null;
+  sending_at: string | null;
+  sent_at: string | null;
+  reserved_day: string | null;
+  provider_id: string | null;
+  error: string | null;
 }
 
 export interface UepRegisterRequest {

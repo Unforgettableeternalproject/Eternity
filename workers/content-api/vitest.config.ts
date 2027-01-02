@@ -27,6 +27,7 @@ export default defineConfig(async () => {
             JWT_SECRET: 'test-jwt-secret',
             ALLOWED_ORIGINS: 'http://localhost:4321',
             UEP_SITE_URL: 'https://site.example.com',
+            API_PUBLIC_URL: 'https://mail-api.example.com',
             TEST_MIGRATIONS: JSON.stringify(migrations),
             // T-10.5：啟用 test env 專屬路由（/api/test/reset）
             // 所有 Worker 測試均在 test env 下執行，符合測試目的

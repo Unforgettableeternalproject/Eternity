@@ -12,6 +12,7 @@ import {
   vi,
 } from 'vitest';
 
+import adminMailSource from '../admin-mail.ts?raw';
 import adminVisibilitySource from '../admin-visibility.ts?raw';
 import { signJwt } from '../auth';
 import { flattenConcepts } from '../guest-concepts';
@@ -632,6 +633,36 @@ const ROUTES: Record<string, Route> = {
     kind: 'auth',
     get: ['/api/admin/concepts-visibility'],
   },
+  '/api/admin/mail/': { kind: 'not-a-route' },
+  '/api/admin/mail/candidates': {
+    kind: 'auth',
+    get: ['/api/admin/mail/candidates'],
+  },
+  '/api/admin/mail/overview': {
+    kind: 'auth',
+    get: ['/api/admin/mail/overview'],
+  },
+  '/api/admin/mail/subscribers': {
+    kind: 'auth',
+    get: ['/api/admin/mail/subscribers'],
+  },
+  '/api/admin/mail/suppressions': {
+    kind: 'auth',
+    get: ['/api/admin/mail/suppressions'],
+  },
+  '/api/admin/mail/suppressions/remove': { kind: 'no-get' },
+  '/api/admin/mail/campaigns': {
+    kind: 'auth',
+    get: ['/api/admin/mail/campaigns'],
+  },
+  '/^\\/api\\/admin\\/mail\\/campaigns\\/([0-9a-f-]{36})(?:\\/(preview|test|confirm|send-next|pause|resume|cancel|retry|delete))?$/':
+    {
+      kind: 'auth',
+      get: [
+        '/api/admin/mail/campaigns/00000000-0000-0000-0000-000000000000',
+        '/api/admin/mail/campaigns/00000000-0000-0000-0000-000000000000/preview',
+      ],
+    },
   // 主站資料與文件站頁面分表
   '/api/root/projects': { kind: 'public', get: ['/api/root/projects'] },
   '/^\\/api\\/root\\/projects\\/([a-z0-9][a-z0-9_-]*)$/': {
@@ -706,6 +737,7 @@ const ROUTER_SOURCES = [
   uepSubscriptionSource,
   pageVersionsSource,
   adminVisibilitySource,
+  adminMailSource,
 ];
 
 function routesInSource(): Set<string> {
@@ -766,6 +798,7 @@ describe('匿名可達 GET 的清單', () => {
       ),
     ].sort();
     expect(handlers).toEqual([
+      'handleAdminMailRoutes',
       'handlePageVersionRoutes',
       'handleRootRoutes',
       'handleSubscriptionRoutes',

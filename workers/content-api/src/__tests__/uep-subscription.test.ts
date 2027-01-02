@@ -454,19 +454,48 @@ describe('訂閱與驗證', () => {
     const mail = lastMail();
     const link = `https://site.example.com/subscription/verify?token=${verifyTokenOf(mail)}`;
 
+    const url = unsubscribeUrlOf(mail);
+    const rejectLink = `https://site.example.com/subscription/unsubscribe?token=${url.searchParams.get('token')}`;
+    const account = await db()
+      .prepare('SELECT alias FROM uep_users WHERE id = ?')
+      .bind(reader.id)
+      .first<{ alias: string }>();
+    const who = `帳號「${account!.alias}」申請以這個信箱訂閱 U.E.P 更新通知。`;
+
     expect(mail.subject).toBe('確認訂閱 U.E.P 更新通知');
     expect(mail.text).toBe(
-      `請開啟下面的連結完成訂閱，連結 48 小時內有效。\n\n${link}\n`
+      `${who}\n請開啟下面的連結完成訂閱，連結 48 小時內有效。\n\n${link}\n\n這不是我：${rejectLink}\n`
     );
     expect(mail.html).toBe(
-      `<p>請開啟下面的連結完成訂閱，連結 48 小時內有效。</p>\n<p><a href="${link}">確認訂閱</a></p>`
+      `<p>${who}</p>\n<p>請開啟下面的連結完成訂閱，連結 48 小時內有效。</p>\n<p><a href="${link}">確認訂閱</a></p>\n<p><a href="${rejectLink}">這不是我</a></p>`
     );
-    const url = unsubscribeUrlOf(mail);
-    expect(url.origin).toBe(ORIGIN);
+    expect(url.origin).toBe('https://mail-api.example.com');
     expect(url.pathname).toBe(`${BASE}/unsubscribe`);
     expect(mail.headers!['List-Unsubscribe-Post']).toBe(
       'List-Unsubscribe=One-Click'
     );
+  });
+});
+
+describe('驗證信的帳號與對外網址', () => {
+  it('沒有代稱時用帳號名', async () => {
+    const reader = await register();
+    const account = await db()
+      .prepare(
+        "UPDATE uep_users SET alias = '' WHERE id = ? RETURNING username"
+      )
+      .bind(reader.id)
+      .first<{ username: string }>();
+    await subscribe(reader.token, 'reader@example.com');
+    expect(lastMail().text).toContain(`帳號「${account!.username}」`);
+  });
+
+  it('沒有設定對外網址時用請求的 origin', async () => {
+    const reader = await register();
+    await subscribe(reader.token, 'reader@example.com', {
+      env: { ...testEnv, API_PUBLIC_URL: undefined },
+    });
+    expect(unsubscribeUrlOf(lastMail()).origin).toBe(ORIGIN);
   });
 });
 
