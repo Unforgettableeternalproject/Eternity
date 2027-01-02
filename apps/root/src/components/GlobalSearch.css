@@ -104,7 +104,7 @@
 /* ── 搜索模態框 ── */
 .global-search__modal {
   position: fixed;
-  top: 72px;
+  top: calc(72px + var(--test-banner-h, 0px));
   left: 50%;
   transform: translateX(-50%);
   z-index: 10001 !important;

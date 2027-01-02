@@ -269,8 +269,8 @@ const alternateURL = new URL(alternatePath, Astro.site);
 
     <!-- Fixed Navigation — Quartz solid bg -->
     <header
-      class="fixed top-0 left-0 right-0 z-50"
-      style="background: var(--q-paper); border-bottom: 1px solid var(--q-line);"
+      class="fixed left-0 right-0 z-50"
+      style="top: var(--test-banner-h, 0px); background: var(--q-paper); border-bottom: 1px solid var(--q-line);"
     >
       <NavigationWithSearch currentPath={Astro.url.pathname} />
     </header>
