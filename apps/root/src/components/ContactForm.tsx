@@ -17,6 +17,10 @@ const ERROR_MESSAGES: Record<string, { zh: string; en: string }> = {
     en: 'All fields are required.',
   },
   INVALID_EMAIL: { zh: '電子信箱格式不正確。', en: 'Invalid email format.' },
+  FIELD_TOO_LONG: {
+    zh: '內容太長了，請縮短後再送出。',
+    en: 'Your message is too long. Please shorten it and try again.',
+  },
   SERVICE_NOT_CONFIGURED: {
     zh: '郵件服務尚未設定，請聯繫管理員。',
     en: 'Email service not configured. Please contact administrator.',
