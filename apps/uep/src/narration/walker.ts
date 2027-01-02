@@ -103,6 +103,11 @@ export function collectNarratableBlocks(root: Node): NarratableBlock[] {
         flush();
         walk(el);
         flush();
+      } else if (current.dialogue && el.matches(BLOCK_SELECTOR)) {
+        // 氣泡內的段落不另成區塊，但段落之間要留空白，文字才不會黏在一起
+        current.parts.push({ node: null, value: ' ' });
+        walk(el);
+        current.parts.push({ node: null, value: ' ' });
       } else {
         walk(el);
       }

@@ -141,6 +141,14 @@ describe('區塊與朗讀範圍', () => {
     expect(units.filter((u) => 'role' in u)).toHaveLength(2);
   });
 
+  it('氣泡內的段落之間留一個空白，仍是同一句', () => {
+    expect(
+      texts(
+        '<div data-role="uep"><p>假台詞第一段</p><p>第二段。</p><ul><li>還有</li></ul></div>'
+      )
+    ).toEqual(['假台詞第一段 第二段。 還有']);
+  });
+
   it('實體字元解碼，全形與半形空白收斂', () => {
     const html =
       '<p>\u3000\u3000甲&amp;乙&lt;丙&gt;&nbsp;&nbsp;丁\u3000戊   己。</p>';

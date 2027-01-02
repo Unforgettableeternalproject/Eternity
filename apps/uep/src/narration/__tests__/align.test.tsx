@@ -371,6 +371,15 @@ describe('其他內文結構', () => {
     );
   });
 
+  it('氣泡內有多個段落', () => {
+    const units = selfConsistent(
+      '<p>氣泡前的假句子。</p>' +
+        '<div data-role="uep"><p>假台詞第一段</p><p>第二段。</p></div>' +
+        '<p>氣泡後的假句子。</p>'
+    );
+    expect(units.map((u) => u.text)).toContain('假台詞第一段 第二段。');
+  });
+
   it('舊格式區塊', () => {
     const html = renderHistoryBlocks(
       [

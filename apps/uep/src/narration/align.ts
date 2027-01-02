@@ -148,6 +148,8 @@ interface Placement {
  * 以句子為序做加權遞增序列，用 Fenwick tree 查詢「結束位置不超過 p 的最佳
  * 分數」。重複次數超過兩側上限總和的句子只取期望位置附近的候選，候選總數
  * P 因此不超過 句數 × 4 × CANDIDATES_PER_SIDE，時間 O(P log 字數)。
+ *
+ * 候選被截斷時不保證配對數最多，句子也可能對到另一個文字相同的位置。
  */
 function alignGap(
   needles: readonly string[],
