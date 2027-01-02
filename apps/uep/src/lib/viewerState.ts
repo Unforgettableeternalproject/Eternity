@@ -49,6 +49,8 @@ export const LOGIN_REQUIRED_EVENT = 'uep:login-required';
 export interface LoginRequiredDetail {
   /** 登入後要回到的站內路徑；省略時回到目前網址 */
   returnTo?: string;
+  /** 視窗裡的說明；省略時用閱讀限制的預設文字 */
+  message?: string;
 }
 
 const UNKNOWN_REUSE_MS = 15_000;

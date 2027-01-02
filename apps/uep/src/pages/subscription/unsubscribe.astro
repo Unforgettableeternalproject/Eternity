@@ -1,0 +1,15 @@
+---
+/**
+ * 信件連結的落點頁。token 由客戶端從網址讀取，頁面維持靜態產出。
+ */
+import DesignLayout from '../../layouts/DesignLayout.astro';
+import SubscriptionLanding from '../../components/subscription/SubscriptionLanding';
+---
+
+<DesignLayout title="取消訂閱 · U.E.P Imaginary Space">
+  <Fragment slot="head">
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+  </Fragment>
+  <SubscriptionLanding client:load mode="unsubscribe" />
+</DesignLayout>

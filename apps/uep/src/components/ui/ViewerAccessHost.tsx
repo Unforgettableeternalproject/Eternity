@@ -33,6 +33,7 @@ import './ViewerAccessHost.css';
 
 export default function ViewerAccessHost() {
   const [returnTo, setReturnTo] = useState<string | null>(null);
+  const [message, setMessage] = useState<string | undefined>();
   const dialogRef = useRef<HTMLDivElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
   const [previewing, setPreviewing] = useState(false);
@@ -77,6 +78,7 @@ export default function ViewerAccessHost() {
       if (auth.isLoggedIn()) return;
       const detail = (event as CustomEvent<LoginRequiredDetail>).detail;
       openerRef.current = document.activeElement as HTMLElement | null;
+      setMessage(detail?.message);
       setReturnTo(
         safeReturnPath(
           detail?.returnTo ?? window.location.pathname + window.location.search
@@ -248,7 +250,7 @@ export default function ViewerAccessHost() {
           這裡需要先留下記錄
         </h2>
         <p id="uep-login-gate-desc" className="uep-login-gate__desc">
-          這部分內容需要註冊或登入後才能閱讀。
+          {message ?? '這部分內容需要註冊或登入後才能閱讀。'}
         </p>
         <div className="uep-login-gate__actions">
           <a className="uep-login-gate__primary" href={loginHref}>

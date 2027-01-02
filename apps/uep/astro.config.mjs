@@ -24,7 +24,8 @@ export default defineConfig({
     // 真要重新引入 MDX 的話，這個副作用會一起回來。
     react(),
     sitemap({
-      filter: (page) => !page.includes('/admin'),
+      filter: (page) =>
+        !page.includes('/admin') && !page.includes('/subscription/'),
     }),
   ],
   prefetch: {

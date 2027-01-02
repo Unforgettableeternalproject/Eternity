@@ -35,6 +35,7 @@ import { useDesktopIslandViewport } from '../../islands/useIslands';
 import { getProgressManager } from '../../progress';
 import { useProgress } from '../../progress/useProgress';
 import { useBrowserLayoutEffect } from '../../utils/useBrowserLayoutEffect';
+import SubscriptionPanel from '../subscription/SubscriptionPanel';
 import { isZoneEntryActive, subscribeZoneEntry } from '../zone/zoneEntryLock';
 
 import { WELCOME_DONE_EVENT, WELCOME_PENDING_KEY } from './GlobalWelcomeHost';
@@ -124,6 +125,9 @@ export default function IdentCard() {
      頂端，往下拉正是觸發重整的區域。兩者都改走手機分支。 */
   const desktopViewport = useDesktopIslandViewport();
   const [open, setOpen] = useState(false);
+  /** 證卡第一次翻開後才掛訂閱區塊，收著的識別證不發請求 */
+  const openedRef = useRef(false);
+  if (open) openedRef.current = true;
   /** 浮島偏好設定視窗（右上齒輪開啟） */
   const [showSettings, setShowSettings] = useState(false);
   /** 是否播「剛從 /login 完成、識別證正在掛上」的加強動畫 */
@@ -553,6 +557,23 @@ export default function IdentCard() {
                 <span className="uep-ident__row-label">觀看世界的方式</span>
                 <ViewSwitch />
               </div>
+
+              {openedRef.current && (
+                <div
+                  className="uep-ident__subscription"
+                  /* 操作訂閱區塊不翻面、不觸發撕下手勢 */
+                  onClick={(e) => e.stopPropagation()}
+                  onPointerDown={(e) => e.stopPropagation()}
+                >
+                  <div className="uep-ident__sep" />
+                  <SubscriptionPanel
+                    key={session.token}
+                    token={session.token}
+                    variant="card"
+                    active={open}
+                  />
+                </div>
+              )}
 
               {/* 桌面：撕下登出是純手勢互動，沒有任何按鈕可循——證卡底部
                 明說一次。撕下只在吊牌狀態允許（避免拖到 ViewSwitch 誤觸），

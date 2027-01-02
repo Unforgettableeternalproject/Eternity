@@ -51,6 +51,7 @@ import { useSubpageTitle } from '../../utils/useSubpageTitle';
 import { contentFetch } from '../../lib/contentFetch';
 import { useGuestView } from '../../lib/useGuestView';
 import LoginMask from '../ui/LoginMask';
+import ReadingSubscription from '../subscription/ReadingSubscription';
 
 // ──────────────────────────────────────────────────────────────────
 // 型別
@@ -1520,6 +1521,12 @@ export default function StorageReader() {
             }」`}
           </button>
         </div>
+
+        {/* 排在最後：狀態讀到才出現，不會推動上方任何內容 */}
+        {(clearingStyle === 'log' ||
+          readingPage.content?.some((b) => b.type === 'log_items')) && (
+          <ReadingSubscription />
+        )}
       </div>
     );
   }

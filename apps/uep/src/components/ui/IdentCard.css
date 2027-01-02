@@ -529,3 +529,158 @@ body.uep-zone-entry-active .uep-ident {
     --ident-w: 228px;
   }
 }
+
+/* ── 更新通知訂閱 ── */
+
+/* 收合時移出 Tab 順序；延遲到翻面結束才隱藏，版面高度照舊可量 */
+.uep-ident:not(.is-open) .uep-ident__subscription {
+  visibility: hidden;
+  transition: visibility 0s linear 0.55s;
+}
+
+/* 內容高過可視範圍時在證卡內捲動；72px = 吊繩、背面內距、框線與底部留白。
+   左右的負邊距與內距抵銷，只為了不裁掉焦點外框 */
+.uep-ident__back-inner {
+  max-height: calc(100vh - var(--ident-anchor-top, 72px) - 72px);
+  max-height: calc(100dvh - var(--ident-anchor-top, 72px) - 72px);
+  margin: 0 -4px;
+  padding: 0 4px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.uep-sub__summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--ink-mute);
+  font-family: inherit;
+  font-size: 11px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.uep-sub__summary:hover {
+  color: var(--ink);
+}
+
+.uep-sub__summary:focus-visible {
+  outline: 2px solid var(--uep-gold);
+  outline-offset: 1px;
+}
+
+.uep-sub__arrow {
+  color: var(--uep-gold);
+}
+
+.uep-sub--card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.uep-sub--card .uep-sub__form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.uep-sub--card .uep-sub__text,
+.uep-sub--card .uep-sub__error {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--ink-mute);
+}
+
+.uep-sub--card .uep-sub__error {
+  color: #e05252;
+}
+
+.uep-sub--card .uep-sub__input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 2px;
+  background: var(--bg-soft);
+  color: var(--ink-title);
+  font-family: var(--font-sans);
+  font-size: 12px;
+  /* 整張證卡不可選取，輸入框要放行才能打字與選取 */
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.uep-sub--card .uep-sub__input:focus-visible,
+.uep-sub__status:focus-visible {
+  border-color: var(--uep-gold);
+  outline: 2px solid var(--uep-gold);
+  outline-offset: 1px;
+}
+
+.uep-sub--card .uep-sub__actions {
+  display: flex;
+  gap: 6px;
+}
+
+.uep-sub--card .uep-sub__btn {
+  flex: 1;
+  padding: 7px 8px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 2px;
+  background: var(--bg-soft);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.uep-sub--card .uep-sub__btn--primary:hover:not([aria-disabled='true']),
+.uep-sub--card .uep-sub__btn:focus-visible {
+  border-color: var(--uep-gold);
+}
+
+.uep-sub--card .uep-sub__btn:focus-visible {
+  outline: 2px solid var(--uep-gold);
+  outline-offset: 1px;
+}
+
+/* 空的播報區不佔版面，仍留在無障礙樹裡 */
+.uep-sub__status:empty {
+  position: absolute;
+}
+
+.uep-sub__status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.uep-sub--card .uep-sub__actions--confirm {
+  flex-direction: column;
+}
+
+.uep-sub--card .uep-sub__actions--confirm .uep-sub__btn {
+  flex: none;
+}
+
+.uep-sub--card .uep-sub__btn:disabled,
+.uep-sub--card .uep-sub__btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* 小於 16px 的輸入框會讓 iOS 聚焦時放大整頁 */
+@media (max-width: 760px) {
+  .uep-sub--card .uep-sub__input {
+    font-size: 16px;
+  }
+}

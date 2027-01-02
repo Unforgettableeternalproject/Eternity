@@ -74,6 +74,12 @@ describe('登入視窗', () => {
     expect(dialog()).toBeNull();
   });
 
+  it('呼叫端可以換掉說明文字', () => {
+    render(<ViewerAccessHost />);
+    act(() => requestLogin({ message: '登入後即可訂閱更新通知' }));
+    expect(screen.getByText('登入後即可訂閱更新通知')).toBeTruthy();
+  });
+
   it('回跳目標只接受站內路徑', () => {
     render(<ViewerAccessHost />);
     act(() => requestLogin({ returnTo: '//evil.test' }));

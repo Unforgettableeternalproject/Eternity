@@ -2136,3 +2136,103 @@
 .sto-room-nodes .uep-login-mask.sto-room-node:hover {
   transform: none;
 }
+
+/* ── 更新公告閱讀頁的訂閱入口 ── */
+.uep-sub--reading {
+  margin-top: 28px;
+  padding: 12px 16px;
+  border: 1px solid var(--hairline);
+  background: var(--bg-soft);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-wrap: anywhere;
+}
+
+.uep-sub--reading .uep-sub__form,
+.uep-sub--reading .uep-sub__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.uep-sub--reading .uep-sub__text,
+.uep-sub--reading .uep-sub__error {
+  margin: 0;
+  font-family: var(--font-serif-tc);
+  font-size: 13px;
+  line-height: 1.75;
+  color: var(--ink-soft);
+}
+
+.uep-sub--reading .uep-sub__error {
+  color: #e05252;
+}
+
+.uep-sub--reading .uep-sub__input {
+  flex: 1 1 220px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--bg-card);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+
+.uep-sub--reading .uep-sub__input:focus-visible,
+.uep-sub--reading .uep-sub__status:focus-visible {
+  border-color: var(--storage-soft);
+  outline: 2px solid var(--storage-soft);
+  outline-offset: 2px;
+}
+
+.uep-sub--reading .uep-sub__btn {
+  padding: 6px 12px;
+  border: 1px solid var(--hairline-strong);
+  background: transparent;
+  color: var(--ink-soft);
+  font-family: var(--font-serif-tc);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.uep-sub--reading .uep-sub__btn--primary {
+  border-color: var(--storage-soft);
+}
+
+.uep-sub--reading .uep-sub__btn:hover:not(:disabled, [aria-disabled='true']) {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--storage-soft) 8%, transparent);
+}
+
+.uep-sub--reading .uep-sub__btn:focus-visible {
+  outline: 2px solid var(--storage-soft);
+  outline-offset: 2px;
+}
+
+.uep-sub--reading .uep-sub__btn:disabled,
+.uep-sub--reading .uep-sub__btn[aria-disabled='true'] {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.uep-sub--reading.uep-sub--quiet {
+  padding: 0;
+  border: none;
+  background: none;
+}
+
+.uep-sub--reading.uep-sub--quiet .uep-sub__text {
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+
+/* 小於 16px 的輸入框會讓 iOS 聚焦時放大整頁 */
+@media (max-width: 760px) {
+  .uep-sub--reading .uep-sub__input {
+    font-size: 16px;
+  }
+}

@@ -10,7 +10,7 @@
  * 2. 識別證教學的觸發：登入儀式演完 + 沒看過 → 請求；以及外部要求翻開時
  *    真的翻開（教學要指的東西全在背面）。
  */
-import { render, act } from '@testing-library/react';
+import { render, act, fireEvent } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 
 import { WELCOME_DONE_EVENT } from '../GlobalWelcomeHost';
@@ -35,6 +35,22 @@ vi.mock('../../../auth', () => ({
   getReaderAuth: () => ({
     displayAlias: () => `已見證的${session.alias}`,
     logout: vi.fn(),
+  }),
+}));
+
+const fetchSubscription = vi.fn(async () => ({
+  ok: true,
+  data: { status: 'none', email: null, suggestedEmail: 'reader@example.com' },
+}));
+vi.mock('../../../auth/readerSubscription', () => ({
+  fetchSubscription: () => fetchSubscription(),
+  requestSubscription: async () => ({
+    ok: true,
+    data: { status: 'pending', email: 'reader@example.com', mailSent: true },
+  }),
+  cancelSubscription: async () => ({
+    ok: true,
+    data: { status: 'unsubscribed' },
   }),
 }));
 
@@ -237,6 +253,59 @@ describe('IdentCard', () => {
         btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
       });
       expect(baseElement.querySelector('.uep-ident.is-torn')).toBeNull();
+    });
+  });
+
+  describe('訂閱區塊', () => {
+    it('收著的識別證不讀訂閱狀態', () => {
+      fetchSubscription.mockClear();
+      const { baseElement } = render(<IdentCard />);
+      expect(fetchSubscription).not.toHaveBeenCalled();
+      expect(baseElement.querySelector('.uep-sub')).toBeNull();
+    });
+
+    it('操作背面的訂閱區塊不會翻面', async () => {
+      const { baseElement } = render(<IdentCard />);
+      await act(async () => {
+        window.dispatchEvent(new CustomEvent('uep:ident-open'));
+      });
+      const inner = backInner(baseElement)!;
+      const toggle = inner.querySelector('.uep-sub__summary')!;
+      const stillOpen = () =>
+        expect(baseElement.querySelector('.uep-ident.is-open')).toBeTruthy();
+
+      await act(async () => {
+        fireEvent.pointerDown(toggle);
+        fireEvent.click(toggle);
+      });
+      stillOpen();
+      for (const key of [' ', 'Enter']) {
+        await act(async () => {
+          fireEvent.keyDown(toggle, { key });
+        });
+        stillOpen();
+      }
+      const input = inner.querySelector('input')!;
+      const targets = [
+        input,
+        inner.querySelector('.uep-sub__text')!,
+        inner.querySelector('.uep-sub__btn')!,
+      ];
+
+      // 逐次斷言：偶數次誤翻面會剛好翻回展開狀態
+      for (const target of targets) {
+        await act(async () => {
+          fireEvent.pointerDown(target);
+          fireEvent.click(target);
+        });
+        stillOpen();
+      }
+      for (const key of [' ', 'Enter']) {
+        await act(async () => {
+          fireEvent.keyDown(input, { key });
+        });
+        stillOpen();
+      }
     });
   });
 
