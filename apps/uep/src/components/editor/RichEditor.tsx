@@ -59,6 +59,8 @@ import EditorPageTree from './EditorPageTree';
 import EditorInspector, {
   Section as InspectorSection,
 } from './EditorInspector';
+import NarrationSection from './NarrationSection';
+import { isNarratablePage } from '../../narration/pages';
 import { LAYOUT_OPTIONS } from './VisualsEditorBody';
 import EchoesEditorBody, {
   parseEchoesData,
@@ -3226,6 +3228,13 @@ export default function RichEditor({
               pageStatus={pageStatus}
               createdAt={createdAt}
               updatedAt={updatedAt}
+              narrationFields={
+                editor &&
+                !loadedRedacted &&
+                isNarratablePage(area, pageType) ? (
+                  <NarrationSection editor={editor} pageId={currentPageId} />
+                ) : undefined
+              }
               visibilityFields={
                 <PageVisibilityControl
                   pageId={currentPageId}
