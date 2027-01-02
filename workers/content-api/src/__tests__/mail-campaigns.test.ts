@@ -181,14 +181,15 @@ async function page(
     status?: string;
     deleted?: boolean;
     isPublic?: number;
+    parent?: string;
   } = {}
 ) {
   const area = fields.area ?? id.split('/')[0];
   await db()
     .prepare(
       `INSERT INTO pages (id, area, title, slug, sort_order, content, status, metadata,
-         depth, page_type, created_at, updated_at, deleted_at, is_public)
-       VALUES (?, ?, ?, ?, 0, ?, ?, ?, 1, ?, '2000-01-01', '2000-01-01', ?, ?)`
+         depth, page_type, created_at, updated_at, deleted_at, is_public, parent_id)
+       VALUES (?, ?, ?, ?, 0, ?, ?, ?, 1, ?, '2000-01-01', '2000-01-01', ?, ?, ?)`
     )
     .bind(
       id,
@@ -200,7 +201,8 @@ async function page(
       JSON.stringify(fields.metadata ?? {}),
       fields.pageType ?? 'section',
       fields.deleted ? '2000-01-01' : null,
-      fields.isPublic ?? 1
+      fields.isPublic ?? 1,
+      fields.parent ?? null
     )
     .run();
 }
@@ -356,6 +358,38 @@ describe('候選清單', () => {
     expect(flags['history/locked']).toMatchObject({ locked: true });
     expect(flags['history/flagged']).toMatchObject({ gated: true });
     expect(flags['history/private']).toMatchObject({ notPublic: true });
+  });
+
+  it('上層隱藏或已刪除的頁面不列出，上層鎖定的帶鎖定標記', async () => {
+    await page('history/hidden-arc', {
+      pageType: 'arc',
+      metadata: { hidden: true },
+    });
+    await page('history/gone-arc', { pageType: 'arc', deleted: true });
+    await page('history/locked-arc', {
+      pageType: 'arc',
+      metadata: { locked: true },
+    });
+    await page('history/under-hidden', { parent: 'history/hidden-arc' });
+    await page('history/under-gone', { parent: 'history/gone-arc' });
+    await page('history/under-locked', { parent: 'history/locked-arc' });
+
+    const { content } = await candidates();
+    expect(ids(content)).toEqual(['history/under-locked']);
+    expect(content[0].flags).toMatchObject({ locked: true });
+
+    const res = await post('/campaigns', {
+      subject: 'x',
+      items: [
+        { pageId: 'history/under-hidden' },
+        { pageId: 'history/under-gone' },
+      ],
+    });
+    expect(res.status).toBe(409);
+    expect(res.body.details.pageIds).toEqual([
+      'history/under-hidden',
+      'history/under-gone',
+    ]);
   });
 });
 

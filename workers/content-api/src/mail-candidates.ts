@@ -12,8 +12,10 @@ import { computePageContentHash } from './page-versions';
 import { parseGateCondition } from './shared-rules';
 import type { PageRow } from './types';
 import {
+  applyCascade,
   isExcludedRow,
   isHiddenMeta,
+  loadCascade,
   isStaticallyLocked,
   parseMetadata,
 } from './visibility';
@@ -104,11 +106,19 @@ export async function candidateFlags(
   );
 }
 
+/** 套上由上層連帶的隱藏、鎖定與排除，可否通知的判定才與前台一致 */
+async function withAncestors(
+  db: D1Database,
+  rows: CandidateRow[]
+): Promise<CandidateRow[]> {
+  return rows.length ? applyCascade(rows, await loadCascade(db)) : rows;
+}
+
 export async function findPages(
   db: D1Database,
   ids: string[]
 ): Promise<Map<string, CandidateRow>> {
-  const found = new Map<string, CandidateRow>();
+  const rows: CandidateRow[] = [];
   for (let i = 0; i < ids.length; i += CHUNK) {
     const part = ids.slice(i, i + CHUNK);
     const { results } = await db
@@ -117,9 +127,9 @@ export async function findPages(
       )
       .bind(...part)
       .all<CandidateRow>();
-    for (const row of results ?? []) found.set(row.id, row);
+    rows.push(...(results ?? []));
   }
-  return found;
+  return new Map((await withAncestors(db, rows)).map((row) => [row.id, row]));
 }
 
 export async function pageContentHashes(
@@ -182,7 +192,7 @@ export async function listCandidates(
       .prepare('SELECT page_id, content_hash, notified_at FROM mail_notified')
       .all<{ page_id: string; content_hash: string; notified_at: string }>(),
   ]);
-  const rows = (pages ?? []).filter(isNotifiable);
+  const rows = (await withAncestors(db, pages ?? [])).filter(isNotifiable);
   const records = new Map((notified ?? []).map((row) => [row.page_id, row]));
   // 從未通知的頁面一定列出，只有通知過的需要計算雜湊
   const hashes = await pageContentHashes(
