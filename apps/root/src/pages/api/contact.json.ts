@@ -7,6 +7,12 @@ import {
   messagePlainText,
   sanitizeMessageHtml,
 } from '../../lib/contactMail';
+import {
+  getTurnstileConfig,
+  verifyTurnstile,
+  type TurnstileResult,
+} from '../../lib/turnstile';
+import { TURNSTILE_TOKEN_FIELD } from '../../lib/turnstileShared';
 
 /** 寄件者必須使用寄信服務上已驗證的網域，否則請求會被拒絕 */
 const MAIL_FROM =
@@ -18,6 +24,15 @@ const FIELD_LIMITS = {
   subject: 200,
   message: 20000,
 } as const;
+
+/** 驗證未通過時的回應；新增驗證結果時型別檢查會要求在此補上 */
+const VERIFICATION_ERRORS: Record<
+  Exclude<TurnstileResult, 'passed'>,
+  { message: string; status: number }
+> = {
+  VERIFICATION_REQUIRED: { message: 'Verification required', status: 400 },
+  VERIFICATION_FAILED: { message: 'Verification failed', status: 403 },
+};
 
 function jsonError(code: string, error: string, status: number): Response {
   return new Response(JSON.stringify({ error, code }), {
@@ -73,6 +88,22 @@ export const POST: APIRoute = async ({ request, locals }) => {
         }),
         { status: 400, headers: { 'Content-Type': 'application/json' } }
       );
+    }
+
+    // token 只能用一次，所以欄位檢查全部通過後才驗證
+    const verification = await verifyTurnstile({
+      config: getTurnstileConfig(locals.runtime?.env),
+      token: fields[TURNSTILE_TOKEN_FIELD],
+      remoteIp: request.headers.get('CF-Connecting-IP'),
+      hostname: new URL(request.url).hostname,
+    });
+    // 只有明確通過才繼續，無法辨識的結果一律視為驗證失敗
+    if (verification !== 'passed') {
+      const code = Object.hasOwn(VERIFICATION_ERRORS, verification)
+        ? verification
+        : 'VERIFICATION_FAILED';
+      const { message, status } = VERIFICATION_ERRORS[code];
+      return jsonError(code, message, status);
     }
 
     // 開發環境：只記錄，不實際發送
