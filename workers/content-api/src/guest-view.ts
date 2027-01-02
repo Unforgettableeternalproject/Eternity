@@ -10,6 +10,7 @@ import {
   type GuestContext,
 } from './guest-context';
 import { isReadableRow, NO_GATES, type GuestGates } from './guest-readable';
+import { dropForeignNarration, publicNarrationMeta } from './narration-keys';
 import { createIdMasker } from './viewer-access';
 import type { GuestFlags } from './guest-gate';
 import { guestImages, guestSpoilerLevel } from './guest-zones';
@@ -520,6 +521,10 @@ export function guestMetadata(
     out.appreciation = meta.appreciation.filter((v) => typeof v === 'string');
   }
   applySpoilerLevel(out, meta, flags);
+  if (meta.narration !== undefined) {
+    const { narration } = publicNarrationMeta({ narration: meta.narration });
+    if (narration) out.narration = narration;
+  }
   if (Array.isArray(meta.images)) {
     out.images = publicImages(meta.images, flags);
   }
@@ -767,7 +772,9 @@ export async function guestTree(
   env: Env,
   context: GuestContext = createGuestContext(env.CONTENT_DB)
 ): Promise<unknown[]> {
-  const rows = cascadeRows(sourceRows);
+  const rows = await Promise.all(
+    cascadeRows(sourceRows).map(dropForeignNarration)
+  );
   const mask = await createIdMasker(env);
   const gates = await gatesFor(rows, context);
   const { flags } = gates;
@@ -911,7 +918,9 @@ export async function guestPage(
 ): Promise<{ content: unknown[]; metadata: Dict } & Dict> {
   const allRows = preloadedRows ?? (await loadGuestRows(env.CONTENT_DB));
   const cascade = resolveAncestors(allRows);
-  const row = applyCascade([sourceRow], cascade)[0] ?? sourceRow;
+  const row = await dropForeignNarration(
+    applyCascade([sourceRow], cascade)[0] ?? sourceRow
+  );
   const rows = applyCascade(allRows, cascade);
   const meta = parseMetadata(row.metadata) ?? {};
   // 只在本頁屬於該區或提到該區頁面時才算，避免每個單頁請求都攤平全部條目

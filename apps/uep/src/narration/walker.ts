@@ -10,6 +10,8 @@
 
 /* global Text */
 
+import { compactText, isIgnoredChar, normalizeSpacing } from './text';
+
 export interface TextPart {
   /** null = 換行（br），不對應任何文字節點 */
   node: Text | null;
@@ -41,21 +43,7 @@ const BLOCK_SELECTOR = [
   'table, tbody, td, tfoot, th, thead, tr, ul',
 ].join(', ');
 
-/** 比對與計字時忽略的空白（含全形空白、不換行空白與零寬空白） */
-const IGNORED_CHAR = /[\s\u200B]/;
-const IGNORED_CHARS = /[\s\u200B]+/g;
-
-export function isIgnoredChar(char: string): boolean {
-  return IGNORED_CHAR.test(char);
-}
-
-export function compactText(text: string): string {
-  return text.replace(IGNORED_CHARS, '');
-}
-
-export function normalizeSpacing(text: string): string {
-  return text.replace(IGNORED_CHARS, ' ').trim();
-}
+export { compactText, isIgnoredChar, normalizeSpacing };
 
 /**
  * 依文件順序收集有可朗讀文字的區塊；陣列索引即區塊序號。

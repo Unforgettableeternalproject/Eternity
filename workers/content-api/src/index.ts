@@ -79,6 +79,7 @@ import { handleRootRoutes } from './root-routes';
 import { isLobbyToken, lobbyScopeGate } from './lobby-token';
 import {
   assetKeyForms,
+  computeContentOnlyHash,
   handlePageVersionRoutes,
   purgeOrphanVersions,
   recordPageVersionSafe,
@@ -105,7 +106,6 @@ import {
   isStaticallyLocked,
   parseMetadata,
   loadCascade,
-  loadPageCascade,
   publicNodeFields,
   stubPage,
   viewerCacheHeaders,
@@ -120,7 +120,6 @@ import {
   guestTree,
   isReadableRow,
   loadGuestRefs,
-  readableConceptsIds,
 } from './guest-view';
 import { serveAsset } from './asset-serving';
 import { handleServiceMediaToken, mediaTokenField } from './media-token';
@@ -140,6 +139,16 @@ import {
   guestSongByKey,
   guestZoneIndex,
 } from './guest-zones';
+import { handleNarrationRoutes } from './narration';
+import {
+  dropForeignNarration,
+  isNarrationKey,
+  parseNarration,
+  parsePageNarration,
+  publicNarrationMeta,
+} from './narration-keys';
+import { isStubbedFor, readGuestPageRow, readPageRow } from './page-read';
+import { isNarratablePage } from './shared-rules';
 import {
   accessResponse,
   loginRequiredResponse,
@@ -470,25 +479,21 @@ async function getPage(
   access: ViewerAccess
 ): Promise<Response> {
   const admin = access.privileged;
-  const id = `${area}/${slug}`;
-  const query = includeDeleted
-    ? 'SELECT * FROM pages WHERE id = ?'
-    : 'SELECT * FROM pages WHERE id = ? AND deleted_at IS NULL';
-  let row = await db.prepare(query).bind(id).first<PageRow>();
-
-  // 公開回應併入祖先的條件；頂層頁沒有祖先，不多查
-  if (row?.parent_id && !admin) {
-    row = applyCascade([row], await loadPageCascade(db, id))[0] ?? null;
-  }
+  const row = await readPageRow(db, `${area}/${slug}`, admin, includeDeleted);
 
   // 訪客看不到草稿：與不存在同一個 404，不透露「有這頁但是草稿」
-  if (!row || (!admin && isExcludedRow(row))) {
+  if (!row) {
     return jsonResponse({ ok: false, error: 'Page not found' }, 404, cors);
   }
 
-  const page = rowToPage(row);
-  const data =
-    !admin && isStaticallyLocked(page.metadata) ? stubPage(page) : page;
+  const page = admin
+    ? rowToPage(row)
+    : await dropForeignNarration(rowToPage(row));
+  const data = admin
+    ? page
+    : isStubbedFor(admin, page.metadata)
+      ? stubPage(page)
+      : { ...page, metadata: publicNarrationMeta(page.metadata) };
   return contentResponse({ ok: true, data }, cors, access);
 }
 
@@ -608,6 +613,98 @@ async function patchPageMetadata(
   );
 }
 
+/**
+ * 同步腳本寫頁面時帶的標記。腳本可能用管理員登入、對本機則不帶任何憑證，
+ * 單看身分分不出它和編輯器。
+ */
+const CONTENT_SYNC_HEADER = 'X-Content-Sync';
+
+/** 不能更動音檔的頁面寫入（大廳權杖、版本復原）：`narration` 沿用現有值 */
+async function keepStoredNarration(
+  db: D1Database,
+  id: string,
+  sent: UpsertPageRequest['metadata'] | null
+): Promise<UpsertPageRequest['metadata'] | null> {
+  const row = await db
+    .prepare('SELECT metadata FROM pages WHERE id = ?')
+    .bind(id)
+    .first<Pick<PageRow, 'metadata'>>();
+  const stored = parseMetadata(row?.metadata)?.narration;
+  const isObject =
+    !!sent && typeof sent === 'object' && !Array.isArray(sent as unknown);
+  if (!isObject && stored === undefined) return sent;
+  const next = (isObject ? { ...sent } : {}) as Record<string, unknown>;
+  delete next.narration;
+  if (stored !== undefined) next.narration = stored;
+  return next;
+}
+
+/**
+ * 驗證 `metadata.narration`。
+ *
+ * - 內容同步：照送來的收（版本與雜湊屬於來源端），只驗指標屬於本頁
+ * - 編輯器、兩個 key 沒變：沿用現有值，送來的不算數
+ * - 編輯器掛載或替換：必須指定本頁的命名版本，雜湊由該版本的內容算出
+ */
+async function stampNarration(
+  db: D1Database,
+  area: string,
+  id: string,
+  body: UpsertPageRequest,
+  fromSync: boolean
+): Promise<{ metadata: UpsertPageRequest['metadata'] } | { error: string }> {
+  const invalid = { error: '有聲書資料無效或不屬於這一頁' };
+  const metadata = { ...body.metadata } as Record<string, unknown>;
+  if (metadata.narration === null) {
+    delete metadata.narration;
+    return { metadata };
+  }
+  const sent = parseNarration(metadata.narration);
+  if (!sent) return invalid;
+
+  const row = await db
+    .prepare('SELECT metadata, page_type FROM pages WHERE id = ?')
+    .bind(id)
+    .first<Pick<PageRow, 'metadata' | 'page_type'>>();
+  const stored = parseNarration(
+    parseMetadata(row?.metadata)?.narration ?? null
+  );
+  // 已掛著的指標不重驗，否則改過頁型或版本只在他端的頁會連一般存檔都過不了
+  if (
+    !fromSync &&
+    stored?.audioKey === sent.audioKey &&
+    stored.manifestKey === sent.manifestKey
+  ) {
+    metadata.narration = stored;
+    return { metadata };
+  }
+
+  if (!(await parsePageNarration(sent, id))) return invalid;
+  if (fromSync) {
+    metadata.narration = sent;
+    return { metadata };
+  }
+
+  if (!isNarratablePage(area, body.pageType ?? row?.page_type ?? 'page')) {
+    return { error: '這一頁不支援有聲書' };
+  }
+  const version = sent.version
+    ? await db
+        .prepare(
+          'SELECT id, seq, content FROM page_versions WHERE id = ? AND page_id = ? AND name IS NOT NULL'
+        )
+        .bind(sent.version.id, id)
+        .first<{ id: number; seq: number; content: string }>()
+    : null;
+  if (!version) return { error: '音檔只能掛在本頁已命名的版本' };
+  metadata.narration = {
+    ...sent,
+    version: { id: version.id, seq: version.seq },
+    contentHash: await computeContentOnlyHash(version.content),
+  };
+  return { metadata };
+}
+
 /** PUT /api/content/:area/:slug — 建立或更新頁面 */
 async function upsertPage(
   area: string,
@@ -618,7 +715,11 @@ async function upsertPage(
   versionOpts: Pick<VersionContext, 'source' | 'actor' | 'note'> = {
     source: 'editor',
     actor: '',
-  }
+  },
+  /** 呼叫者不能更動有聲書指標 */
+  lockNarration = false,
+  /** 內容同步的寫入：指標照來源端的收 */
+  markedAsSync = false
 ): Promise<Response> {
   const id = `${area}/${slug}`;
   const now = body.updatedAt || new Date().toISOString();
@@ -648,6 +749,30 @@ async function upsertPage(
       409,
       cors
     );
+  }
+
+  // 有聲書指標只收本頁上傳出來的 key
+  if (lockNarration || versionOpts.source === 'restore') {
+    if (body.metadata !== undefined) {
+      const kept = await keepStoredNarration(db, id, body.metadata);
+      body = { ...body, metadata: kept ?? undefined };
+    }
+  } else if (
+    body.metadata &&
+    typeof body.metadata === 'object' &&
+    'narration' in body.metadata
+  ) {
+    const stamped = await stampNarration(
+      db,
+      area,
+      id,
+      body,
+      markedAsSync || versionOpts.source === 'sync'
+    );
+    if ('error' in stamped) {
+      return jsonResponse({ ok: false, error: stamped.error }, 400, cors);
+    }
+    body = { ...body, metadata: stamped.metadata };
   }
 
   // ---- key 唯一性把關（S10-1 §3-2）----
@@ -1800,6 +1925,22 @@ async function listAssets(
     }
   }
 
+  // 有聲書的音檔與對照檔只記在 metadata.narration
+  const narrationRows = await db
+    .prepare(
+      `SELECT id, metadata FROM pages WHERE instr(metadata, '"narration"') > 0`
+    )
+    .all<{ id: string; metadata: string }>();
+
+  for (const row of narrationRows.results || []) {
+    const narration = parseNarration(parseMetadata(row.metadata)?.narration);
+    if (!narration) continue;
+    for (const key of [narration.audioKey, narration.manifestKey]) {
+      if (!referenceMap.has(key)) referenceMap.set(key, []);
+      referenceMap.get(key)!.push(row.id);
+    }
+  }
+
   // 掃描有內容的頁面 content，找出資產引用（排除空陣列以減少掃描量）
   const contentRows = await db
     .prepare(
@@ -1845,12 +1986,16 @@ async function listAssets(
   return jsonResponse({ ok: true, data }, 200, cors);
 }
 
+const NARRATION_DELETE_DENIED = '有聲書檔案只有管理員能刪除';
+
 /** DELETE /api/assets/batch — 批次刪除多個 R2 資產 */
 async function batchDeleteAssets(
   body: BatchDeleteRequest,
   bucket: R2Bucket,
   db: D1Database,
-  cors: Record<string, string>
+  cors: Record<string, string>,
+  /** 大廳權杖不能刪有聲書檔案 */
+  lobby: boolean
 ): Promise<Response> {
   if (!Array.isArray(body.keys) || body.keys.length === 0) {
     return jsonResponse({ ok: false, error: 'No keys provided' }, 400, cors);
@@ -1859,6 +2004,18 @@ async function batchDeleteAssets(
     return jsonResponse(
       { ok: false, error: 'Maximum 100 keys per batch' },
       400,
+      cors
+    );
+  }
+
+  // 非字串（例如巢狀陣列）會繞過前綴判斷，R2 卻照樣刪得掉
+  if (body.keys.some((key) => typeof key !== 'string')) {
+    return jsonResponse({ ok: false, error: 'Invalid keys' }, 400, cors);
+  }
+  if (lobby && body.keys.some(isNarrationKey)) {
+    return jsonResponse(
+      { ok: false, error: NARRATION_DELETE_DENIED },
+      403,
       cors
     );
   }
@@ -1909,6 +2066,9 @@ async function renameAsset(
   }
   if (oldKey === newKey) {
     return jsonResponse({ ok: true, data: { key: newKey } }, 200, cors);
+  }
+  if (isNarrationKey(oldKey) || isNarrationKey(newKey)) {
+    return jsonResponse({ ok: false, error: '有聲書檔案不能改名' }, 400, cors);
   }
 
   // 1. 確認原檔案存在
@@ -2190,9 +2350,26 @@ export default {
         await refreshPublicRefs(env, await pageIds(), before)
       );
     };
-    const upsertAndRefresh: typeof upsertPage = (area, slug, ...rest) =>
+    const upsertAndRefresh = (
+      area: string,
+      slug: string,
+      body: UpsertPageRequest,
+      db: D1Database,
+      headers: Record<string, string>,
+      versionOpts?: Parameters<typeof upsertPage>[5]
+    ): Promise<Response> =>
       refreshing(
-        () => upsertPage(area, slug, ...rest),
+        () =>
+          upsertPage(
+            area,
+            slug,
+            body,
+            db,
+            headers,
+            versionOpts,
+            isLobbyToken(request, env),
+            request.headers.has(CONTENT_SYNC_HEADER)
+          ),
         () => [`${area}/${slug}`]
       );
 
@@ -2214,7 +2391,13 @@ export default {
         return jsonResponse({ ok: false, error: 'Unauthorized' }, 401, cors);
       }
       const body = (await request.json()) as BatchDeleteRequest;
-      return batchDeleteAssets(body, env.ASSETS_BUCKET, env.CONTENT_DB, cors);
+      return batchDeleteAssets(
+        body,
+        env.ASSETS_BUCKET,
+        env.CONTENT_DB,
+        cors,
+        isLobbyToken(request, env)
+      );
     }
 
     // GET /api/assets/deleted — 列出已刪除的資產紀錄（同步用，需認證）
@@ -2305,6 +2488,13 @@ export default {
         return jsonResponse({ ok: false, error: 'Unauthorized' }, 401, cors);
       }
       const key = decodeURIComponent(assetDeleteMatch[1]);
+      if (isNarrationKey(key) && isLobbyToken(request, env)) {
+        return jsonResponse(
+          { ok: false, error: NARRATION_DELETE_DENIED },
+          403,
+          cors
+        );
+      }
       await env.ASSETS_BUCKET.delete(key);
       await env.CONTENT_DB.prepare(
         "INSERT OR REPLACE INTO deleted_assets (key, deleted_at) VALUES (?, datetime('now'))"
@@ -2334,6 +2524,16 @@ export default {
       cors
     );
     if (visibilityResponse) return visibilityResponse;
+
+    // ---- 有聲書（自帶授權）----
+    const narrationResponse = await handleNarrationRoutes(
+      path,
+      request,
+      url,
+      env,
+      cors
+    );
+    if (narrationResponse) return narrationResponse;
 
     // ---- 內容路由授權檢查 ----
     const isWriteMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
@@ -2444,7 +2644,8 @@ export default {
               isReadableRow(r, { concepts: new Set(), flags }))
         )
         .slice(0, limit);
-      const items = rows.map((r) => ({
+      const listed = await Promise.all(rows.map(dropForeignNarration));
+      const items = listed.map((r) => ({
         id: r.id,
         area: r.area,
         title: r.title,
@@ -2456,7 +2657,7 @@ export default {
               guestRefsFromRows([]),
               flags
             )
-          : JSON.parse(r.metadata || '{}'),
+          : publicNarrationMeta(JSON.parse(r.metadata || '{}')),
         updatedAt: r.updated_at,
       }));
       return access.label
@@ -2499,8 +2700,9 @@ export default {
         ? result.results || []
         : cascadeRows(result.results || []);
       const items = [];
-      for (const r of rows) {
-        if (!admin && isExcludedRow(r)) continue;
+      for (const source of rows) {
+        if (!admin && isExcludedRow(source)) continue;
+        const r = admin ? source : await dropForeignNarration(source);
         const item = {
           ...rowToListItem(r),
           metadata: JSON.parse(r.metadata || '{}') as Record<string, unknown>,
@@ -2551,6 +2753,13 @@ export default {
       // 允許透過 formData 指定 key（sync 用途），否則自動產生
       const explicitKey = formData.get('key') as string | null;
       let key: string;
+      if (explicitKey && isNarrationKey(explicitKey)) {
+        return jsonResponse(
+          { ok: false, error: '有聲書檔案只能由有聲書端點上傳' },
+          400,
+          cors
+        );
+      }
       if (explicitKey) {
         key = explicitKey;
       } else {
@@ -3371,36 +3580,20 @@ export default {
             cors
           );
         }
-        // 先只讀判定欄位，確認訪客可讀才讀內文：存在的非公開頁與不存在的
-        // 頁面做同樣的工作量
+        const readable = await readGuestPageRow(env.CONTENT_DB, area, slug);
+        if (!readable) return loginRequiredResponse(cors);
         const id = `${area}/${slug}`;
-        const meta = await env.CONTENT_DB.prepare(
-          `SELECT ${GUEST_ROW_COLS} FROM pages WHERE id = ? AND deleted_at IS NULL`
-        )
-          .bind(id)
-          .first<PageRow>();
-        // 條目頁與歌曲的可讀性要看內容；不論頁面存在與否都先算，工作量一致
-        const context = createGuestContext(env.CONTENT_DB);
-        const gates = {
-          concepts:
-            area === 'concepts'
-              ? await readableConceptsIds(context)
-              : new Set<string>(),
-          flags: area === 'echoes' ? await context.flags() : new Set<string>(),
-        };
-        // 祖先鏈不論頁面存在與否都查，工作量一致
-        const cascade = await loadPageCascade(env.CONTENT_DB, id);
-        const effective = meta ? applyCascade([meta], cascade)[0] : undefined;
-        if (!effective || !isReadableRow(effective, gates)) {
-          return loginRequiredResponse(cors);
-        }
         const row = await env.CONTENT_DB.prepare(
           'SELECT * FROM pages WHERE id = ? AND deleted_at IS NULL'
         )
           .bind(id)
           .first<PageRow>();
         if (!row) return loginRequiredResponse(cors);
-        return accessResponse(await guestPage(row, env, context), access, cors);
+        return accessResponse(
+          await guestPage(row, env, readable.context),
+          access,
+          cors
+        );
       }
 
       if (!slug) {

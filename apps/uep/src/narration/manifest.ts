@@ -1,11 +1,11 @@
 /** 對照檔的執行期驗證。對照檔由外部程式產生後上傳，一律視為不可信輸入。 */
 
+import { compactText } from './text';
 import {
   NARRATION_SCHEMA,
   type ManifestUnit,
   type NarrationManifest,
 } from './types';
-import { compactText } from './walker';
 
 export const MANIFEST_LIMITS = {
   /** JSON 原文長度上限（UTF-16 code unit） */

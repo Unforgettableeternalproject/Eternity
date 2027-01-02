@@ -1,6 +1,7 @@
 import { collectAssetRefs } from './assets';
 import { requireJwtOrApiToken } from './auth';
 import { isLobbyToken } from './lobby-token';
+import { parseNarration } from './narration-keys';
 import type { Env, JwtPayload, UpsertPageRequest } from './types';
 
 /**
@@ -133,6 +134,11 @@ export async function computePageContentHash(
   return [...new Uint8Array(digest)]
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+/** 只含內文的雜湊；判斷掛上音檔後內文有沒有改過 */
+export function computeContentOnlyHash(content: string): Promise<string> {
+  return computePageContentHash('', content, '{}');
 }
 
 interface SnapshotRow {
@@ -511,7 +517,7 @@ function escapeRegExp(text: string): string {
 
 /** 素材 key 是否為安全的相對路徑：不得有空段、`.`、`..` */
 export function isSafeAssetKey(key: string): boolean {
-  if (!/^(images|audio|files)\//.test(key)) return false;
+  if (!/^(images|audio|files|narration)\//.test(key)) return false;
   return key
     .split('/')
     .every((seg) => seg !== '' && seg !== '.' && seg !== '..');
@@ -806,7 +812,9 @@ export async function handlePageVersionRoutes(
       return json({ ok: false, error: 'page 參數必填' }, 400, cors);
     }
     if (areaDenied(pageId)) return forbidden();
-    return listVersions(db, pageId, cors);
+    const withBodyHash =
+      new URL(request.url).searchParams.get('bodyHash') === '1';
+    return listVersions(db, pageId, cors, withBodyHash);
   }
 
   if (listOrCreate && method === 'POST') {
@@ -849,7 +857,9 @@ export async function handlePageVersionRoutes(
 async function listVersions(
   db: D1Database,
   pageId: string,
-  cors: Record<string, string>
+  cors: Record<string, string>,
+  /** 附上現況與各命名版本的「只算內文」雜湊 */
+  withBodyHash = false
 ): Promise<Response> {
   const page = await db
     .prepare(
@@ -892,6 +902,19 @@ async function listVersions(
   );
   const named = rows.filter((r) => r.name !== null).length;
 
+  const bodyHashes = new Map<number, string>();
+  if (withBodyHash) {
+    const result = await db
+      .prepare(
+        'SELECT id, content FROM page_versions WHERE page_id = ? AND name IS NOT NULL'
+      )
+      .bind(pageId)
+      .all<{ id: number; content: string }>();
+    for (const row of result.results || []) {
+      bodyHashes.set(row.id, await computeContentOnlyHash(row.content));
+    }
+  }
+
   return json(
     {
       ok: true,
@@ -902,8 +925,12 @@ async function listVersions(
         // 最新版本不等於現況：存在未被任何寫入點記錄的變更；尚無版本不算 drift
         drift: latest !== null && latest.content_hash !== liveHash,
         counts: { unnamed: rows.length - named, named },
+        ...(withBodyHash
+          ? { liveBodyHash: await computeContentOnlyHash(page.content) }
+          : {}),
         versions: rows.map((row) => ({
           ...summarize(row),
+          bodyHash: bodyHashes.get(row.id),
           isCurrent:
             latest !== null &&
             row.id === latest.id &&
@@ -1072,6 +1099,20 @@ async function createVersion(
   );
 }
 
+/** 頁面現行的音檔是否指向這一版 */
+async function holdsNarration(
+  db: D1Database,
+  row: VersionRow
+): Promise<boolean> {
+  const page = await db
+    .prepare('SELECT metadata FROM pages WHERE id = ?')
+    .bind(row.page_id)
+    .first<{ metadata: string }>();
+  const meta = parseJson(page?.metadata, {}) as { narration?: unknown } | null;
+  const version = parseNarration(meta?.narration)?.version;
+  return version?.id === row.id && version.seq === row.seq;
+}
+
 async function patchVersion(
   db: D1Database,
   row: VersionRow,
@@ -1147,6 +1188,21 @@ async function patchVersion(
         ok: false,
         code: 'base_locked',
         error: 'Base 版本不可取消命名；請先把其他命名版本設為 Base',
+      },
+      409,
+      cors
+    );
+  }
+  if (
+    row.name !== null &&
+    nextName === null &&
+    (await holdsNarration(db, row))
+  ) {
+    return json(
+      {
+        ok: false,
+        code: 'narration_locked',
+        error: '這個版本掛著有聲書音檔；請先移除或替換音檔，再取消命名',
       },
       409,
       cors
