@@ -4,10 +4,12 @@ import { getCurrentLocale } from '../i18n/utils';
 import { getSingleton } from '../lib/api';
 import ContactForm from '../components/ContactForm';
 import { normalizeColors } from '../lib/color-normalize';
+import { getTurnstileConfig } from '../lib/turnstile';
 
 export const prerender = false;
 
 const locale = getCurrentLocale(Astro.url);
+const turnstileSiteKey = getTurnstileConfig(Astro.locals.runtime?.env)?.siteKey;
 
 /* ── Fetch from D1 ── */
 const singletonKey = locale === 'zh-tw' ? 'contact-zh' : 'contact-en';
@@ -115,7 +117,12 @@ const devCta = data.devCta ?? {};
           </div>
         </div>
 
-        <ContactForm client:load locale={locale} subjects={subjects} />
+        <ContactForm
+          client:load
+          locale={locale}
+          subjects={subjects}
+          turnstileSiteKey={turnstileSiteKey}
+        />
       </div>
 
       <!-- SIDEBAR -->
