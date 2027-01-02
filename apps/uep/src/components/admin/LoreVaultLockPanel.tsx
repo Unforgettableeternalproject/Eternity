@@ -72,9 +72,10 @@ function errorText({ code, retryAfter }: LoreVaultError): string {
       return '你的管理員帳號名稱無法記為操作者（需 1–55 個可列印字元且不含空白），無法從這裡解除鎖定。';
     case 'unlock_rate_limited':
       return `解除次數過多。${later}${LIMIT_NOTE}`;
-    // 上游用完次數與停用遠端解鎖回同一個錯誤碼，停用時等多久都沒有用，所以不報時間
     case 'unlock_daily_limit_reached':
-      return `今日遠端解除次數已用完，或遠端解除已停用。${LIMIT_NOTE}急需解鎖請在主機以指令操作。`;
+      return `今日遠端解除次數已用完。${later}${LIMIT_NOTE}急需解鎖請在主機以指令操作。`;
+    case 'unlock_remote_disabled':
+      return 'Lore Vault 已停用遠端解除鎖定，需在主機上操作。';
     case 'upstream_rate_limited':
       return `請求過於頻繁。${later}`;
     case 'upstream_auth':

@@ -288,8 +288,23 @@ function parseUnlock(value: unknown): UnlockData | null {
   return lock ? { was_locked: value.was_locked, lock } : null;
 }
 
+function upstreamError(body: unknown): Record<string, unknown> {
+  return isRecord(body) && isRecord(body.error) ? body.error : {};
+}
+
+/** 內文過大或不是 JSON 回 undefined */
+async function readJson(res: Response): Promise<unknown> {
+  const text = await readCapped(res, MAX_UPSTREAM_BYTES);
+  if (text === null) return undefined;
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
 function rateLimited(body: unknown): Response {
-  const error = isRecord(body) && isRecord(body.error) ? body.error : {};
+  const error = upstreamError(body);
   const code =
     error.code === 'unlock_rate_limited' ||
     error.code === 'unlock_daily_limit_reached'
@@ -320,16 +335,17 @@ async function callUpstream(
       signal: controller.signal,
     });
     const { status } = res;
+    // 停用遠端解鎖也是 403，要和憑證被拒分開；讀不出錯誤碼就當憑證問題
+    if (status === 403 && path === '/v1/ui_unlock') {
+      const body = await readJson(res).catch(() => undefined);
+      if (upstreamError(body).code === 'unlock_remote_disabled') {
+        return fail('unlock_remote_disabled', 403);
+      }
+    }
     if ((status >= 300 && status < 400) || status === 401 || status === 403) {
       return fail('upstream_auth', 502);
     }
-    const text = await readCapped(res, MAX_UPSTREAM_BYTES);
-    let data: unknown;
-    try {
-      data = text === null ? undefined : JSON.parse(text);
-    } catch {
-      data = undefined;
-    }
+    const data = await readJson(res);
     if (status === 429) return rateLimited(data);
     if (status === 404) return fail('upstream_not_found', 502);
     if ([502, 503, 504].includes(status) || (status >= 520 && status <= 530)) {

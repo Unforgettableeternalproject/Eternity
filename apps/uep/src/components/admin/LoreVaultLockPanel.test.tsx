@@ -138,7 +138,8 @@ describe('LoreVaultLockPanel', () => {
 
   it.each([
     ['unlock_rate_limited', 800, /約 14 分鐘後可再試.*15 分鐘最多 5 次/],
-    ['unlock_daily_limit_reached', 43_200, /次數已用完，或遠端解除已停用/],
+    ['unlock_daily_limit_reached', 43_200, /次數已用完。約 12 小時後可再試/],
+    ['unlock_remote_disabled', undefined, /已停用遠端解除鎖定，需在主機上操作/],
     ['upstream_timeout', undefined, /回應逾時.*結果不明/],
     ['upstream_unreachable', undefined, /連不上.*結果不明/],
     ['upstream_invalid', undefined, /回應異常.*結果不明/],
@@ -160,14 +161,14 @@ describe('LoreVaultLockPanel', () => {
     }
   );
 
-  it('每日上限不顯示倒數', async () => {
-    serve(page(), failure('unlock_daily_limit_reached', 43_200));
+  it('停用遠端解鎖是明確拒絕，不附結果不明與倒數', async () => {
+    serve(page(), failure('unlock_remote_disabled'));
     render(<LoreVaultLockPanel />);
     await screen.findByText('已鎖定');
     fireEvent.click(button('解除鎖定'));
     fireEvent.click(button('確定解除'));
-    await screen.findByText(/遠端解除已停用/);
-    expect(screen.queryByText(/後可再試/)).toBeNull();
+    await screen.findByText(/已停用遠端解除鎖定/);
+    expect(screen.queryByText(/結果不明|後可再試|設定問題/)).toBeNull();
     await waitFor(() => expect(button('重新讀取')).toBeEnabled());
   });
 

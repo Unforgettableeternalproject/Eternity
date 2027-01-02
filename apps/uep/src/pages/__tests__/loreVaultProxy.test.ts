@@ -526,6 +526,42 @@ describe('上游回應的轉換', () => {
     }
   );
 
+  const forbidden = (code: string) =>
+    json({ error: { code, message: `leak ${TOKEN}` } }, 403);
+
+  it('停用遠端解鎖的 403 另外分類', async () => {
+    fetchMock.mockResolvedValue(forbidden('unlock_remote_disabled'));
+    const res = await call('unlock');
+    expect([res.status, res.json]).toEqual([
+      403,
+      { ok: false, error: { code: 'unlock_remote_disabled' } },
+    ]);
+  });
+
+  it.each([
+    ['eternity_token_required', () => forbidden('eternity_token_required')],
+    [
+      'eternity_endpoint_forbidden',
+      () => forbidden('eternity_endpoint_forbidden'),
+    ],
+    ['Access 的 HTML', () => new Response('<html>', { status: 403 })],
+    ['空內文', () => new Response(null, { status: 403 })],
+    ['JSON null', () => json(null, 403)],
+  ])('解鎖的其他 403 仍是設定問題：%s', async (_name, response) => {
+    fetchMock.mockResolvedValue(response());
+    const res = await call('unlock');
+    expect([res.status, res.json.error]).toEqual([
+      502,
+      { code: 'upstream_auth' },
+    ]);
+  });
+
+  it('查詢端點的 403 不分流', async () => {
+    fetchMock.mockResolvedValue(forbidden('unlock_remote_disabled'));
+    const res = await call('login-log');
+    expect(res.json.error).toEqual({ code: 'upstream_auth' });
+  });
+
   it('不認得的 429 不透傳錯誤碼', async () => {
     fetchMock.mockResolvedValue(new Response('slow down', { status: 429 }));
     const res = await call('unlock');

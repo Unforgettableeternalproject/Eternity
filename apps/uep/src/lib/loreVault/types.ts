@@ -53,6 +53,7 @@ export type LoreVaultErrorCode =
   | 'invalid_request'
   | 'unlock_rate_limited'
   | 'unlock_daily_limit_reached'
+  | 'unlock_remote_disabled'
   | 'upstream_rate_limited'
   | 'upstream_auth'
   | 'upstream_timeout'
