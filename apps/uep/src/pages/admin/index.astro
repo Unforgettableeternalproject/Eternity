@@ -467,6 +467,13 @@ const dateStr = `${now.getMonth() + 1}/${now.getDate()}`;
               <div class="adm-tool-sub">訪客看得到什麼</div>
             </div>
           </a>
+          <a href="/admin/mail" class="adm-tool-card">
+            <span class="adm-tool-icon">✉</span>
+            <div>
+              <div class="adm-tool-name">通知信</div>
+              <div class="adm-tool-sub">訂閱者 · 寄送</div>
+            </div>
+          </a>
           <a href="/admin/users" class="adm-tool-card">
             <span class="adm-tool-icon">
               <svg
@@ -1202,6 +1209,9 @@ const dateStr = `${now.getMonth() + 1}/${now.getDate()}`;
   }
   .adm-tool-card:nth-child(5) {
     animation: adm-enter 0.45s 0.8s ease both;
+  }
+  .adm-tool-card:nth-child(6) {
+    animation: adm-enter 0.45s 0.86s ease both;
   }
 
   /* ===== Responsive ===== */

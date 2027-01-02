@@ -114,4 +114,87 @@ describe('/api/admin proxy', () => {
     }
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
+
+  it.each([
+    'mail/candidates',
+    'mail/overview',
+    'mail/subscribers',
+    'mail/suppressions',
+    'mail/suppressions/remove',
+    'mail/campaigns',
+    `mail/campaigns/${ID}`,
+    ...[
+      'preview',
+      'test',
+      'confirm',
+      'send-next',
+      'pause',
+      'resume',
+      'cancel',
+      'retry',
+      'delete',
+    ].map((action) => `mail/campaigns/${ID}/${action}`),
+  ])('轉送通知信端點：%s', async (path) => {
+    const fetchMock = upstream();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await GET(
+      context(path, { cookies: { 'uep-admin-jwt': 'jwt' } })
+    );
+
+    expect(res.status).toBe(200);
+    expect(
+      fetchMock.mock.calls[0][0].endsWith(`/api/admin/${path}`)
+    ).toBeTruthy();
+  });
+
+  it.each([
+    'mail',
+    'mail/',
+    'mail/unknown',
+    'mail/overview/extra',
+    'mail/suppressions/remove/extra',
+    'mail/campaigns/',
+    'mail/campaigns/123',
+    `mail/campaigns/${ID.toUpperCase()}`,
+    `mail/campaigns/${'-'.repeat(36)}`,
+    `mail/campaigns/${ID}/unknown`,
+    `mail/campaigns/${ID}/test/extra`,
+    `mail/campaigns/${ID}/../../users`,
+    'mail/../users',
+    'xmail/overview',
+  ])('不轉送：%s', async (path) => {
+    const fetchMock = upstream();
+    vi.stubGlobal('fetch', fetchMock);
+
+    // 直接給 params.path：經 URL 解析會把 `..` 收掉
+    const res = await GET({ ...context('visibility'), params: { path } });
+
+    expect(res.status).toBe(404);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('通知信的寫入請求同樣要求同源與 JSON', async () => {
+    const fetchMock = upstream();
+    vi.stubGlobal('fetch', fetchMock);
+
+    const res = await POST(
+      context(`mail/campaigns/${ID}/send-next`, {
+        cookies: { 'uep-admin-jwt': 'jwt' },
+        request: {
+          method: 'POST',
+          headers: {
+            Origin: 'https://evil.example',
+            'Content-Type': 'application/json',
+          },
+          body: '{}',
+        },
+      })
+    );
+
+    expect(res.status).toBe(403);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
 });

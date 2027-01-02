@@ -1,0 +1,137 @@
+/* 版型沿用 Visibility.css，這裡只補表單與統計 */
+.mail h3,
+.mail h4 {
+  margin: 0 0 8px;
+  color: var(--ink-title);
+}
+
+.mail-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-bottom: 10px;
+}
+
+.mail-field input,
+.mail-field textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  background: var(--bg-soft);
+  color: var(--ink-title);
+  font: inherit;
+}
+
+.mail-field [aria-invalid='true'] {
+  border-color: var(--uep-gold);
+}
+
+.mail-picker {
+  border: 1px solid var(--hairline);
+  border-radius: 6px;
+  margin: 0 0 12px;
+  padding: 10px 14px;
+  min-width: 0;
+}
+
+.mail-picker section {
+  margin-top: 12px;
+}
+
+.mail-item {
+  padding: 6px 4px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.mail-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mail-warn {
+  margin: 4px 0;
+  color: var(--ink-title);
+  font-size: 12px;
+}
+
+.mail-warn::before {
+  content: '! ';
+  color: var(--uep-gold);
+}
+
+.mail-tag--warn {
+  border-color: var(--uep-gold);
+  color: var(--ink-title);
+}
+
+.mail-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 0 0 10px;
+}
+
+.mail-stats dt {
+  color: var(--ink-mute);
+  font-size: 12px;
+}
+
+.mail-stats dd {
+  margin: 0;
+  color: var(--ink-title);
+  font-weight: 600;
+}
+
+.mail-state {
+  border-color: var(--uep-gold);
+}
+
+.mail-preview {
+  margin: 10px 0;
+}
+
+.mail-text {
+  white-space: pre-wrap;
+  word-break: break-all;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.mail-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.mail-test .mail-field {
+  flex: 1 1 240px;
+  margin-bottom: 0;
+}
+
+/* 靠上對齊：確認區只會往下長，不會蓋到原按鈕的位置 */
+.mail-confirm {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: flex-start;
+  align-self: flex-start;
+  gap: 6px;
+}
+
+.mail-confirm-panel {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.mail-form {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}

@@ -14,6 +14,16 @@ const ALLOWED = new Set([
   'concepts-visibility',
 ]);
 
+const UUID = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const CAMPAIGN_ACTIONS =
+  'preview|test|confirm|send-next|pause|resume|cancel|retry|delete';
+/** 通知信端點：固定的幾條路徑，加上帶 campaign id 的形狀 */
+const MAIL_PATH = new RegExp(
+  `^mail/(?:candidates|overview|subscribers|suppressions(?:/remove)?|campaigns(?:/${UUID}(?:/(?:${CAMPAIGN_ACTIONS}))?)?)$`
+);
+
+const isAllowed = (path: string) => ALLOWED.has(path) || MAIL_PATH.test(path);
+
 const json = (body: unknown, status: number) =>
   new Response(JSON.stringify(body), {
     status,
@@ -24,11 +34,11 @@ const json = (body: unknown, status: number) =>
   });
 
 /**
- * 訪客限制後台端點的同源 proxy：把 httpOnly cookie 裡的管理員 JWT 轉成
+ * 後台端點的同源 proxy：把 httpOnly cookie 裡的管理員 JWT 轉成
  * Bearer。不帶任何環境裡的權杖。
  */
 const handler: APIRoute = async ({ request, cookies, params, url }) => {
-  if (!params.path || !ALLOWED.has(params.path)) {
+  if (!params.path || !isAllowed(params.path)) {
     return json({ ok: false, error: 'Not found' }, 404);
   }
   // 寫入請求只收本站自己發出的 JSON：跨站表單帶得上 cookie，但帶不出這兩項
