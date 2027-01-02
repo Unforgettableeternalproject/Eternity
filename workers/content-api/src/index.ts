@@ -1226,7 +1226,16 @@ function mergeImportMetadata(
     // 壞 JSON：當作沒有既有 metadata
   }
   if (!incoming) return existing;
-  return { ...existing, ...incoming };
+  return { ...existing, ...withoutNarration(incoming) };
+}
+
+/** 匯入不經掛載檢查，所以來源帶的有聲書指標一律不採用 */
+function withoutNarration(
+  metadata: Record<string, unknown>
+): Record<string, unknown> {
+  if (!('narration' in metadata)) return metadata;
+  const { narration: _narration, ...rest } = metadata;
+  return rest;
 }
 
 /** POST /api/content/sync/import — 批次匯入頁面（從子倉庫） */
@@ -1301,7 +1310,7 @@ async function importPages(
 
     if (!existing) {
       // 新頁面：直接匯入
-      const metadata = page.metadata || {};
+      const metadata = withoutNarration(page.metadata || {});
       pending.push({
         page,
         kind: 'insert',

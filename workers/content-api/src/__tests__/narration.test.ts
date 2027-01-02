@@ -1212,3 +1212,42 @@ describe('上傳大小', () => {
     expect((await readLimited(stream(200), 250))!.byteLength).toBe(200);
   });
 });
+
+describe('匯入', () => {
+  const importPage = (id: string, metadata: unknown) =>
+    call('/api/content/sync/import', {
+      method: 'POST',
+      token: API,
+      json: {
+        pages: [
+          {
+            id,
+            area: 'history',
+            title: '假標題三',
+            slug: id.slice('history/'.length),
+            content: [],
+            contentHash: `hash-${id}`,
+            sourceFile: 'fake.md',
+            pageType: 'section',
+            metadata,
+          },
+        ],
+      },
+    });
+
+  it('來源帶的指標不採用：既有的不變，新頁不會被塞進去', async () => {
+    const own = await attach(PAGE);
+    const foreign = await pointerFor(OTHER);
+
+    const updated = await importPage(PAGE, { narration: foreign, note: 'x' });
+    expect(updated.status).toBe(200);
+    expect((await storedNarration(PAGE)).audioKey).toBe(own.audioKey);
+    expect((await storedMetadata(PAGE)).note).toBe('x');
+
+    const created = await importPage('history/vol/imported', {
+      narration: foreign,
+    });
+    expect(created.status).toBe(200);
+    expect(await storedNarration('history/vol/imported')).toBeUndefined();
+  });
+});
