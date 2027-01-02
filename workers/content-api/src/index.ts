@@ -100,10 +100,14 @@ import {
 } from './uep-throttle';
 import { buildDiscordStats } from './widget-stats';
 import {
+  applyCascade,
+  cascadeRows,
   isExcludedRow,
   isPubliclyListed,
   isStaticallyLocked,
   parseMetadata,
+  loadCascade,
+  loadPageCascade,
   publicNodeFields,
   stubPage,
   viewerCacheHeaders,
@@ -451,7 +455,7 @@ async function listPages(
     .bind(area)
     .all<PageRow>();
   const items: PageListItem[] = [];
-  for (const row of result.results || []) {
+  for (const row of cascadeRows(result.results || [])) {
     if (isExcludedRow(row)) continue;
     const item = rowToListItem(row);
     if (isStaticallyLocked(parseMetadata(row.metadata))) item.title = '';
@@ -474,7 +478,12 @@ async function getPage(
   const query = includeDeleted
     ? 'SELECT * FROM pages WHERE id = ?'
     : 'SELECT * FROM pages WHERE id = ? AND deleted_at IS NULL';
-  const row = await db.prepare(query).bind(id).first<PageRow>();
+  let row = await db.prepare(query).bind(id).first<PageRow>();
+
+  // 公開回應併入祖先的條件；頂層頁沒有祖先，不多查
+  if (row?.parent_id && !admin) {
+    row = applyCascade([row], await loadPageCascade(db, id))[0] ?? null;
+  }
 
   // 訪客看不到草稿：與不存在同一個 404，不透露「有這頁但是草稿」
   if (!row || (!admin && isExcludedRow(row))) {
@@ -1424,6 +1433,13 @@ async function importPages(
   );
 }
 
+/**
+ * 底下還有頁面列（不論是否已刪除）的節點。硬刪除這種節點會讓 `parent_id`
+ * 清成 NULL，子頁回到最上層公開，所以要等子頁都清掉之後才清。
+ */
+const HAS_CHILD_ROWS =
+  'EXISTS (SELECT 1 FROM pages AS child WHERE child.parent_id = pages.id)';
+
 /** POST /api/content/purge — 硬刪除超過指定天數的軟刪除記錄 */
 async function purgeDeletedPages(
   url: URL,
@@ -1443,19 +1459,25 @@ async function purgeDeletedPages(
     Date.now() - days * 24 * 60 * 60 * 1000
   ).toISOString();
 
-  // 先查詢會被清除的頁面
-  const toDelete = await db
+  // 先查詢會被清除與要跳過的頁面
+  const expired = await db
     .prepare(
-      'SELECT id, area, title, deleted_at FROM pages WHERE deleted_at IS NOT NULL AND deleted_at <= ?'
+      `SELECT id, ${HAS_CHILD_ROWS} AS has_children FROM pages
+       WHERE deleted_at IS NOT NULL AND deleted_at <= ?`
     )
     .bind(cutoff)
-    .all<{ id: string; area: string; title: string; deleted_at: string }>();
+    .all<{ id: string; has_children: number }>();
 
-  const ids = (toDelete.results || []).map((r) => r.id);
+  const rows = expired.results || [];
+  const ids = rows.filter((r) => !r.has_children).map((r) => r.id);
+  const skipped = rows.length - ids.length;
 
   if (ids.length === 0) {
     return jsonResponse(
-      { ok: true, data: { purged: 0, message: '沒有需要清除的記錄' } },
+      {
+        ok: true,
+        data: { purged: 0, skipped, message: '沒有需要清除的記錄' },
+      },
       200,
       cors
     );
@@ -1463,10 +1485,8 @@ async function purgeDeletedPages(
 
   // 執行硬刪除
   const result = await db
-    .prepare(
-      'DELETE FROM pages WHERE deleted_at IS NOT NULL AND deleted_at <= ?'
-    )
-    .bind(cutoff)
+    .prepare('DELETE FROM pages WHERE id IN (SELECT value FROM json_each(?))')
+    .bind(JSON.stringify(ids))
     .run();
 
   // 頁面都沒了，版本（含已命名）一併清掉；失敗不影響 purge 結果
@@ -1481,6 +1501,7 @@ async function purgeDeletedPages(
       ok: true,
       data: {
         purged: result.meta.changes,
+        skipped,
         cutoffDate: cutoff,
         days,
         ids,
@@ -2027,15 +2048,25 @@ async function runScheduledMaintenance(env: Env): Promise<void> {
 
   // ── 2. 清理超過 30 天的軟刪除記錄 ──
   const cutoff = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
-  const purgeResult = await db
-    .prepare(
-      'DELETE FROM pages WHERE deleted_at IS NOT NULL AND deleted_at < ?'
-    )
-    .bind(cutoff)
-    .run();
+  const expired = 'deleted_at IS NOT NULL AND deleted_at < ?';
+  const [kept, purgeResult] = await db.batch<{ total: number }>([
+    db
+      .prepare(
+        `SELECT COUNT(*) AS total FROM pages
+         WHERE ${expired} AND ${HAS_CHILD_ROWS}`
+      )
+      .bind(cutoff),
+    db
+      .prepare(`DELETE FROM pages WHERE ${expired} AND NOT ${HAS_CHILD_ROWS}`)
+      .bind(cutoff),
+  ]);
   const purged = purgeResult.meta?.changes ?? 0;
   if (purged > 0) {
     log.push(`清理 ${purged} 筆過期軟刪除`);
+  }
+  const skipped = kept.results[0]?.total ?? 0;
+  if (skipped > 0) {
+    log.push(`${skipped} 筆過期軟刪除底下仍有子頁，暫不清除`);
   }
 
   await purgeOrphanRefs(db);
@@ -2418,18 +2449,20 @@ export default {
       const flags = access.restricted
         ? await createGuestContext(env.CONTENT_DB).flags()
         : new Set<string>();
-      const rows = (
-        (
-          await env.CONTENT_DB.prepare(
-            `SELECT id, area, title, slug, status, page_type, metadata, updated_at, deleted_at${access.restricted ? ', is_public' : ''}
+      const leafRows = (
+        await env.CONTENT_DB.prepare(
+          `SELECT id, area, title, slug, status, page_type, metadata, updated_at, deleted_at${access.restricted ? ', is_public' : ''}
            FROM pages
            WHERE page_type IN (${placeholders})
              AND deleted_at IS NULL
            ORDER BY updated_at DESC`
-          )
-            .bind(...leafTypes)
-            .all<PageRow>()
-        ).results || []
+        )
+          .bind(...leafTypes)
+          .all<PageRow>()
+      ).results;
+      const rows = applyCascade(
+        leafRows || [],
+        await loadCascade(env.CONTENT_DB)
       )
         .filter(
           (r) =>
@@ -2489,7 +2522,9 @@ export default {
       const result = await env.CONTENT_DB.prepare(treeQuery)
         .bind(area)
         .all<PageRow>();
-      const rows = result.results || [];
+      const rows = admin
+        ? result.results || []
+        : cascadeRows(result.results || []);
       const items = [];
       for (const r of rows) {
         if (!admin && isExcludedRow(r)) continue;
@@ -2497,7 +2532,6 @@ export default {
           ...rowToListItem(r),
           metadata: JSON.parse(r.metadata || '{}') as Record<string, unknown>,
         };
-        // 靜態鎖只存根節點本身，子節點照常送出（與前端 locked 不繼承一致）
         items.push(
           admin
             ? item
@@ -3381,7 +3415,10 @@ export default {
               : new Set<string>(),
           flags: area === 'echoes' ? await context.flags() : new Set<string>(),
         };
-        if (!meta || !isReadableRow(meta, gates)) {
+        // 祖先鏈不論頁面存在與否都查，工作量一致
+        const cascade = await loadPageCascade(env.CONTENT_DB, id);
+        const effective = meta ? applyCascade([meta], cascade)[0] : undefined;
+        if (!effective || !isReadableRow(effective, gates)) {
           return loginRequiredResponse(cors);
         }
         const row = await env.CONTENT_DB.prepare(

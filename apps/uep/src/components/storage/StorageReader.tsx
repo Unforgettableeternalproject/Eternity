@@ -19,6 +19,7 @@ import { useScrollMemory } from '../zone/useScrollMemory';
 import ZoneBootArt from '../zone/ZoneBootArt';
 import { useZoneBootReady } from '../zone/useZoneBootReady';
 import { useZoneRouter, pushUrl, clearUrl } from '../zone/useZoneRouter';
+import { cascadeVisibilityFlags } from '../../progress/cascadeFlags';
 import { isHidden, isLocked, isLoginMask } from '../zone/contentVisibility';
 import {
   isHiddenFromReader,
@@ -446,7 +447,7 @@ export default function StorageReader() {
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || 'API returned ok=false');
-      setTree(json.data as PageTreeNode[]);
+      setTree(cascadeVisibilityFlags(json.data as PageTreeNode[]));
     } catch (err) {
       setTreeError(err instanceof Error ? err.message : String(err));
     } finally {

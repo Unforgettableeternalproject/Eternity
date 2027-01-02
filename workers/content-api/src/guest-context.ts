@@ -22,7 +22,14 @@ import {
 import { parseGateCondition } from './shared-rules';
 import { isReadableRow, type ReadableRow } from './guest-readable';
 import { ALWAYS_PUBLIC_SQL, type VisibilityRow } from './viewer-access';
-import { isExcludedRow, isStaticallyLocked, parseMetadata } from './visibility';
+import {
+  applyCascade,
+  isExcludedRow,
+  isStaticallyLocked,
+  parseMetadata,
+  resolveAncestors,
+  type VisibilityNode,
+} from './visibility';
 
 export interface ConceptsGuestPage {
   id: string;
@@ -70,7 +77,7 @@ export async function loadConceptsRows(
   db: D1Database,
   flags: GuestFlags
 ): Promise<{ rows: ConceptsPageRow[]; context: ConceptsGuestContext }> {
-  const [pages, sources] = await db.batch([
+  const [pages, sources, nodes] = await db.batch([
     db.prepare(
       `SELECT id, area, slug, title, page_type, status, deleted_at, is_public, metadata, content
        FROM pages
@@ -83,16 +90,20 @@ export async function loadConceptsRows(
        FROM pages WHERE deleted_at IS NULL
          AND (is_public = 1 OR ${ALWAYS_PUBLIC_SQL})`
     ),
+    db.prepare('SELECT id, parent_id, status, deleted_at, metadata FROM pages'),
   ]);
 
+  const cascade = resolveAncestors(
+    nodes.results as unknown as VisibilityNode[]
+  );
   const readableSources = new Set(
-    (sources.results as unknown as ReadableRow[])
+    applyCascade(sources.results as unknown as ReadableRow[], cascade)
       // 條目頁不能當來源（不帶 concepts 集合即一律不可讀）
       .filter((row) => isReadableRow(row, { concepts: new Set(), flags }))
       .map((row) => row.id)
   );
   return {
-    rows: pages.results as unknown as ConceptsPageRow[],
+    rows: applyCascade(pages.results as unknown as ConceptsPageRow[], cascade),
     context: {
       flags,
       isReadableSource: (pageId: string) => readableSources.has(pageId),

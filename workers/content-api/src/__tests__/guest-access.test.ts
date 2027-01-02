@@ -1382,7 +1382,7 @@ describe('History 裁剪', () => {
     expect(page.sortOrder).toBe(2);
   });
 
-  it('父節點已刪除的子頁不列出', async () => {
+  it('父節點已刪除的子頁不列出，單頁讀取同不存在', async () => {
     await seed({ id: 'history/gone', deleted: true });
     await seed({ id: 'history/o1', parent: 'history/gone', isPublic: true });
     await seed({ id: 'history/z', sort: 1 });
@@ -1390,7 +1390,9 @@ describe('History 裁剪', () => {
     const list = await call('/api/content/history');
     expect(list.json.data).toHaveLength(1);
     const page = await call('/api/content/history/o1');
-    expect(page.json.data.parentId).toBeNull();
+    const missing = await call('/api/content/history/nothing');
+    expect(page.status).toBe(403);
+    expect(page.text).toBe(missing.text);
   });
 });
 

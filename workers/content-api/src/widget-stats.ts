@@ -12,7 +12,7 @@
 
 import type { ContentBlock } from './types';
 import { buildConceptsEntityIndex } from './concepts-index';
-import { isPubliclyListed } from './visibility';
+import { applyCascade, isPubliclyListed, loadCascade } from './visibility';
 
 /** 對外回應型別（Discord widget 消費格式） */
 export interface DiscordStatsResponse {
@@ -101,18 +101,20 @@ export async function computeHistoryTotalWords(
 ): Promise<number> {
   const result = await db
     .prepare(
-      `SELECT status, metadata, content FROM pages
+      `SELECT id, status, metadata, content FROM pages
        WHERE area = 'history' AND page_type IN ('arc', 'section')
          AND deleted_at IS NULL`
     )
     .all<{
+      id: string;
       status: string;
       metadata: string | null;
       content: string | null;
     }>();
 
   let total = 0;
-  for (const row of result.results || []) {
+  const cascade = await loadCascade(db, 'history');
+  for (const row of applyCascade(result.results || [], cascade)) {
     if (!isPubliclyListed(row)) continue;
     total += pageWordCount(row);
   }
@@ -129,12 +131,14 @@ export async function countVisiblePages(
   // 判定在應用層：json_extract 遇壞 JSON 會讓整條 SELECT 報錯
   const result = await db
     .prepare(
-      `SELECT status, metadata FROM pages
+      `SELECT id, status, metadata FROM pages
        WHERE area = ? AND page_type = ? AND deleted_at IS NULL`
     )
     .bind(area, pageType)
-    .all<{ status: string; metadata: string | null }>();
-  return (result.results || []).filter(isPubliclyListed).length;
+    .all<{ id: string; status: string; metadata: string | null }>();
+  const cascade = await loadCascade(db, area);
+  return applyCascade(result.results || [], cascade).filter(isPubliclyListed)
+    .length;
 }
 
 /**

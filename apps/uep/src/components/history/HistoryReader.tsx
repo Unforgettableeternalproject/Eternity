@@ -30,6 +30,10 @@ import {
   clearUrl,
 } from '../zone/useZoneRouter';
 import {
+  cascadeVisibilityFlags,
+  withoutVisibilityFlags,
+} from '../../progress/cascadeFlags';
+import {
   isHidden,
   isLocked,
   getLockKind,
@@ -292,6 +296,8 @@ function resolveInternalLink(
 
 export default function HistoryReader() {
   const [tree, setTree] = useState<PageTreeNode[]>([]);
+  // 清理完成紀錄用：含隱藏頁、不帶鎖定與隱藏旗標
+  const [sweepRoots, setSweepRoots] = useState<PageTreeNode[]>([]);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const [treeLoading, setTreeLoading] = useState(true);
   const [treeError, setTreeError] = useState<string | null>(null);
@@ -999,6 +1005,10 @@ export default function HistoryReader() {
     () => buildProgressTreeAdapter(tree),
     [tree]
   );
+  const unrestrictedTree = useMemo<ProgressTreeAdapter>(
+    () => buildProgressTreeAdapter(sweepRoots),
+    [sweepRoots]
+  );
 
   const readablePages = useMemo(
     () =>
@@ -1124,12 +1134,12 @@ export default function HistoryReader() {
   }, [progress, currentId, pagesById, progressTree]);
 
   // 孤兒 complete 靜默清理：tree 載入或變動時掃一次，
-  // 清除依賴不成立的 completed:* 旗標（測試模式手動蓋、匯入舊資料、
-  // 靜態鎖遲設等）。sweep 本身冪等，無孤兒時零副作用。
+  // 清除依賴不成立的 completed:* 旗標（測試模式手動蓋、匯入舊資料等）。
+  // 鎖定與隱藏是暫時的，不因此清除。sweep 本身冪等，無孤兒時零副作用。
   useEffect(() => {
     if (!pagesById.size) return;
-    getProgressManager().sweepOrphanCompletions(progressTree);
-  }, [pagesById, progressTree]);
+    getProgressManager().sweepOrphanCompletions(progressTree, unrestrictedTree);
+  }, [pagesById, progressTree, unrestrictedTree]);
 
   // 節點狀態轉換動畫：追蹤上次 render 時每個節點的可見鎖定態，
   // progress 變化後比對觸發「露出」與「解鎖」入場動畫。第一次
@@ -1247,7 +1257,10 @@ export default function HistoryReader() {
       };
       if (!json.ok) throw new Error(json.error || 'API returned ok=false');
 
-      const visibleRoots = (json.data || []).filter((node) => !isHidden(node));
+      const visibleRoots = cascadeVisibilityFlags(json.data || []).filter(
+        (node) => !isHidden(node)
+      );
+      setSweepRoots(withoutVisibilityFlags(json.data || []));
       setTree(visibleRoots);
       setExpanded(new Set(visibleRoots.map((node) => node.id)));
     } catch (err) {

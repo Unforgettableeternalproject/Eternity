@@ -334,8 +334,8 @@ export function effectiveGate(
  * 「底下所有 progressPage 葉節點都 effectively completed」。
  *
  * 靜態鎖（`metadata.locked === true`）的頁面永遠視為未完成——按定義
- * 靜態鎖頁面不可被正常抵達，因此不存在合法完成，任何 completed 旗標
- * 都是孤兒（sweep 會清）。
+ * 靜態鎖頁面不可被正常抵達。這只影響求值；旗標本身由 sweep 保留，解鎖後
+ * 原本的完成紀錄仍在。
  *
  * @param nodeId 要驗證完成狀態的頁面 id
  * @param visiting 遞迴保護集合，外部呼叫無需傳

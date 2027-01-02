@@ -25,7 +25,13 @@
  *   不另開欄位
  */
 
-import { isExcludedRow, isStaticallyLocked } from './visibility';
+import {
+  applyCascade,
+  isExcludedRow,
+  isStaticallyLocked,
+  loadCascade,
+  loadPageCascade,
+} from './visibility';
 
 export interface EntitySongPayload {
   /** Echoes 歌曲頁 id（`echoes/...`） */
@@ -159,7 +165,11 @@ export async function findEntitySong(
     )
     .all<SongRow>();
 
-  for (const row of result.results || []) {
+  const rows = opts.publicView
+    ? applyCascade(result.results || [], await loadCascade(db, 'echoes'))
+    : result.results || [];
+
+  for (const row of rows) {
     if (opts.publicView && isExcludedRow(row)) continue;
     let meta: Record<string, unknown>;
     try {
@@ -198,6 +208,8 @@ export async function findSongById(
     .bind(id)
     .first<SongRow>();
   if (!row) return null;
-  if (opts.publicView && isExcludedRow(row)) return null;
-  return buildSongPayload(row, opts);
+  if (!opts.publicView) return buildSongPayload(row, opts);
+  const [effective] = applyCascade([row], await loadPageCascade(db, row.id));
+  if (!effective || isExcludedRow(effective)) return null;
+  return buildSongPayload(effective, opts);
 }

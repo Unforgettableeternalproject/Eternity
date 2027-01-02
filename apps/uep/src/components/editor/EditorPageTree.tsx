@@ -41,6 +41,8 @@ interface EditorPageTreeProps {
   beforeNavigate?: (targetPageId: string) => Promise<boolean>;
   /** 目前編輯中的頁面是否有未儲存變更（批次匯出的提示用） */
   isDirty?: boolean;
+  /** 頁面樹載入完成時回報（Inspector 的上層狀態說明用） */
+  onTreeLoaded?: (tree: PageTreeNode[]) => void;
 }
 
 const NO_EDIT_TYPES = new Set<string>(); // page 類型已移至首頁編輯器
@@ -78,6 +80,7 @@ export default function EditorPageTree({
   refreshKey,
   beforeNavigate,
   isDirty = false,
+  onTreeLoaded,
 }: EditorPageTreeProps) {
   const [tree, setTree] = useState<PageTreeNode[]>([]);
   const [loading, setLoading] = useState(true);
@@ -114,8 +117,10 @@ export default function EditorPageTree({
         return res.json();
       })
       .then((json) => {
-        if (json.ok) setTree(json.data);
-        else setError(json.error || 'Failed to load tree');
+        if (json.ok) {
+          setTree(json.data);
+          onTreeLoaded?.(json.data);
+        } else setError(json.error || 'Failed to load tree');
       })
       .catch((e) => setError(e.message))
       .finally(() => setLoading(false));
@@ -413,7 +418,7 @@ export default function EditorPageTree({
   const handleDelete = async (node: PageTreeNode) => {
     const hasChildren = node.children && node.children.length > 0;
     const msg = hasChildren
-      ? `確定要刪除 "${node.title}" 嗎？此節點有 ${node.children.length} 個子頁面。`
+      ? `確定要刪除 "${node.title}" 嗎？此節點有 ${node.children.length} 個子頁面。子頁面不會被刪除，但會一併從前台消失，還原此頁即恢復。`
       : `確定要刪除 "${node.title}" 嗎？`;
     if (!(await getDialog().confirm(msg))) return;
 

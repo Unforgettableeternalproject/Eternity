@@ -13,7 +13,14 @@ import { isReadableRow, NO_GATES, type GuestGates } from './guest-readable';
 import { createIdMasker } from './viewer-access';
 import type { GuestFlags } from './guest-gate';
 import { guestImages, guestSpoilerLevel } from './guest-zones';
-import { isExcludedRow, isHiddenMeta, parseMetadata } from './visibility';
+import {
+  applyCascade,
+  cascadeRows,
+  isExcludedRow,
+  isHiddenMeta,
+  parseMetadata,
+  resolveAncestors,
+} from './visibility';
 import type { Env, PageRow } from './types';
 
 type Dict = Record<string, unknown>;
@@ -120,7 +127,7 @@ export async function loadGuestRows(db: D1Database): Promise<PageRow[]> {
       `SELECT ${GUEST_ROW_COLS} FROM pages WHERE deleted_at IS NULL ORDER BY sort_order ASC, id ASC`
     )
     .all<PageRow>();
-  return results || [];
+  return cascadeRows(results || []);
 }
 
 export async function loadGuestRefs(env: Env): Promise<GuestRefs> {
@@ -755,11 +762,12 @@ async function publicParentId(
 }
 
 export async function guestTree(
-  rows: PageRow[],
+  sourceRows: PageRow[],
   area: string,
   env: Env,
   context: GuestContext = createGuestContext(env.CONTENT_DB)
 ): Promise<unknown[]> {
+  const rows = cascadeRows(sourceRows);
   const mask = await createIdMasker(env);
   const gates = await gatesFor(rows, context);
   const { flags } = gates;
@@ -796,11 +804,12 @@ export async function guestTree(
 }
 
 export async function guestList(
-  rows: PageRow[],
+  sourceRows: PageRow[],
   area: string,
   env: Env,
   context: GuestContext = createGuestContext(env.CONTENT_DB)
 ): Promise<unknown[]> {
+  const rows = cascadeRows(sourceRows);
   const mask = await createIdMasker(env);
   const gates = await gatesFor(rows, context);
   const refs = guestRefsFromRows(rows, env.ALLOWED_ORIGINS, gates);
@@ -895,13 +904,16 @@ export async function guestPageBody(
 
 /** 呼叫端須先以 isReadableRow 確認可讀 */
 export async function guestPage(
-  row: PageRow,
+  sourceRow: PageRow,
   env: Env,
   context: GuestContext = createGuestContext(env.CONTENT_DB),
   preloadedRows?: PageRow[]
 ): Promise<{ content: unknown[]; metadata: Dict } & Dict> {
+  const allRows = preloadedRows ?? (await loadGuestRows(env.CONTENT_DB));
+  const cascade = resolveAncestors(allRows);
+  const row = applyCascade([sourceRow], cascade)[0] ?? sourceRow;
+  const rows = applyCascade(allRows, cascade);
   const meta = parseMetadata(row.metadata) ?? {};
-  const rows = preloadedRows ?? (await loadGuestRows(env.CONTENT_DB));
   // 只在本頁屬於該區或提到該區頁面時才算，避免每個單頁請求都攤平全部條目
   const mentions = (zone: string) =>
     row.area === zone ||
