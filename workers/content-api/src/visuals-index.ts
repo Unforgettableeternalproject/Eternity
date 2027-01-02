@@ -15,7 +15,12 @@
  * 互斥：陳列走廊綁 entityKey、鑲框室綁 storyKey。
  */
 
-import { isExcludedRow, isStaticallyLocked } from './visibility';
+import {
+  applyCascade,
+  isExcludedRow,
+  isStaticallyLocked,
+  loadCascade,
+} from './visibility';
 
 /** 索引中的單筆條目摘要 */
 export interface VisualsEntityIndexEntry {
@@ -90,8 +95,12 @@ export async function buildVisualsEntityIndex(
     )
     .all<VisualsIndexRow>();
 
+  const rows = opts.publicView
+    ? applyCascade(result.results || [], await loadCascade(db, 'visuals'))
+    : result.results || [];
+
   const entries: VisualsEntityIndexEntry[] = [];
-  for (const row of result.results || []) {
+  for (const row of rows) {
     let meta: Record<string, unknown>;
     try {
       meta = JSON.parse(row.metadata || '{}') as Record<string, unknown>;

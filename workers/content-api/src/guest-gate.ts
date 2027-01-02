@@ -12,7 +12,12 @@
 import { scanGrantedFlags } from './flags-scan';
 import { completionFlag } from '../../../apps/uep/src/progress/completionFlag';
 import { ALWAYS_PUBLIC_SQL, isGuestReadable } from './viewer-access';
-import { isExcludedRow, isStaticallyLocked, parseMetadata } from './visibility';
+import {
+  cascadeRows,
+  isExcludedRow,
+  isStaticallyLocked,
+  parseMetadata,
+} from './visibility';
 
 export type GuestFlags = ReadonlySet<string>;
 
@@ -85,7 +90,7 @@ export async function computeGuestFlags(db: D1Database): Promise<GuestFlags> {
        FROM pages WHERE area = 'history' AND deleted_at IS NULL`
     )
     .all<HistoryRow>();
-  const rows = results || [];
+  const rows = cascadeRows(results || []);
 
   const readable = new Set<string>();
   const children = new Map<string, HistoryRow[]>();

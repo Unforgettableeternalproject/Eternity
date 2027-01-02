@@ -37,6 +37,24 @@ import {
   VIEWER_CHANGE_EVENT,
 } from '../lib/viewerState';
 
+/** 本身或任一祖先鎖定、隱藏：讀者暫時看不到，相關紀錄不得清除 */
+function isWithheld(pageId: string, tree: ProgressTreeAdapter): boolean {
+  const seen = new Set<string>();
+  let cursor: string | null | undefined = pageId;
+  while (cursor && !seen.has(cursor)) {
+    seen.add(cursor);
+    const meta = tree.getNode(cursor)?.metadata as
+      | Record<string, unknown>
+      | null
+      | undefined;
+    if (meta?.locked === true || meta?.hidden === true || meta?.hidden === 1) {
+      return true;
+    }
+    cursor = tree.getParentId(cursor);
+  }
+  return false;
+}
+
 /** 進度變更事件名稱（CustomEvent<ProgressChangeDetail>） */
 export const PROGRESS_CHANGE_EVENT = 'uep:progress-change';
 
@@ -516,23 +534,35 @@ export const uepProgress = {
    * 是否合法（含依賴鏈）；不合法者一律剔除。靜默執行，回傳被清除的旗標
    * 陣列供 debug/測試用（實際使用可忽略回傳值）。
    *
+   * 暫時性的鎖定與隱藏不得造成紀錄遺失：
+   * - 本身或任一祖先鎖定、隱藏的頁面一律不清。
+   * - 其他頁面要在目前的樹與 `unrestricted` 兩邊都不成立才清。鎖定會讓
+   *   依賴它的頁面暫時求值不通過，單看目前的樹會連它們一起清掉。
+   *
    * 典型情境：測試模式手動蓋 completed:1-4，但 1-1~1-3 沒完成 →
    * 該 flag 為孤兒、下游 1-5 卻因此洩漏可讀，這裡把 1-4 flag 清掉，
    * 求值邏輯就會把 1-5 回歸鎖定。
    *
    * @param tree tree adapter；tree 中不存在的頁面保守保留（可能是 tree
    *             未完全載入或該頁在他 area）
+   * @param unrestricted 拿掉鎖定與隱藏旗標、且包含隱藏頁的同一棵樹
    * @returns 被清除的 completed:* 旗標陣列（可能為空）
    */
-  sweepOrphanCompletions(tree: ProgressTreeAdapter): string[] {
+  sweepOrphanCompletions(
+    tree: ProgressTreeAdapter,
+    unrestricted?: ProgressTreeAdapter
+  ): string[] {
     const orphaned: string[] = [];
     for (const flag of state.flags) {
       if (!flag.startsWith(COMPLETION_FLAG_PREFIX)) continue;
       const pageId = flag.slice(COMPLETION_FLAG_PREFIX.length);
       if (!tree.getNode(pageId)) continue; // 保守：未識別的頁面不動
-      if (!isEffectivelyCompleted(pageId, state, tree)) {
-        orphaned.push(flag);
+      if (isWithheld(pageId, tree)) continue;
+      if (isEffectivelyCompleted(pageId, state, tree)) continue;
+      if (unrestricted && isEffectivelyCompleted(pageId, state, unrestricted)) {
+        continue;
       }
+      orphaned.push(flag);
     }
     if (orphaned.length === 0) return [];
     const drop = new Set(orphaned);

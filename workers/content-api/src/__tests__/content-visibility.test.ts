@@ -15,7 +15,7 @@ import {
  * 訪客（無認證／讀者 JWT）：
  * - 軟刪除、草稿不出現；`include_deleted=true` → 401
  * - `metadata.locked === true` → 存根（結構欄位保留，內容剝除）
- * - locked 不沿容器向子孫繼承（對齊前端 effectiveGate）
+ * - locked／hidden／草稿／軟刪除沿容器向子孫連帶（細節見 visibility-cascade.test.ts）
  * - 依身分或進度可解的條件（requiresFlags／alwaysLocked 等）原樣送出
  * - hidden 維持既有語意
  * 管理員（admin JWT／API_TOKEN）：完整資料、`private, no-store`。
@@ -135,7 +135,7 @@ beforeAll(async () => {
   adminToken = await tokenFor('super_admin');
   readerToken = await tokenFor('reader');
 
-  // ---- Echoes：鎖住的 subcategory 底下有一首未鎖的歌（不繼承）----
+  // ---- Echoes：鎖住的 subcategory 底下有一首未勾鎖的歌（連帶鎖定）----
   await insertPage({
     id: 'echoes/cvc',
     title: 'CV 叢集',
@@ -328,7 +328,7 @@ describe('visibility helpers', () => {
 });
 
 describe('GET /api/content/:area/tree', () => {
-  it('訪客：靜態鎖節點存根、子節點不繼承、hidden 與 alwaysLocked 照送、軟刪除不出', async () => {
+  it('訪客：靜態鎖節點與子節點存根、hidden 與 alwaysLocked 照送、軟刪除不出', async () => {
     const { res, data } = await getJson<TreeNode[]>('/api/content/echoes/tree');
     expect(res.status).toBe(200);
 
@@ -345,10 +345,10 @@ describe('GET /api/content/:area/tree', () => {
     const sub = findNode(data, 'echoes/cvc/locked-sub')!;
     expect(sub.title).toBe('');
     expect(sub.metadata).not.toHaveProperty('description');
-    // 鎖住容器的子節點不被存根（locked 不向下繼承）
+    // 鎖住容器的子節點一併存根
     const child = findNode(sub.children, 'echoes/cvc/locked-sub/open-song')!;
-    expect(child.title).toBe('鎖住容器裡的歌');
-    expect(child.metadata.audioFile).toBe('audio/cv-open.mp3');
+    expect(child.title).toBe('');
+    expect(child.metadata).toEqual({ locked: true, redacted: true });
 
     const hidden = findNode(data, 'echoes/cvc/hidden-song')!;
     expect(hidden.metadata.audioFile).toBe('audio/cv-hidden.mp3');

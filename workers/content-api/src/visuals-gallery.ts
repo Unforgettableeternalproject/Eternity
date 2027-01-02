@@ -25,7 +25,13 @@
  *   在後端排定減少前端出錯面
  */
 
-import { isExcludedRow, isStaticallyLocked } from './visibility';
+import {
+  applyCascade,
+  isExcludedRow,
+  isStaticallyLocked,
+  loadCascade,
+  loadPageCascade,
+} from './visibility';
 
 /** gallery 內單張圖片的摘要（三態求值在前端） */
 export interface GalleryImagePayload {
@@ -170,7 +176,11 @@ export async function findEntityGallery(
     )
     .all<GalleryRow>();
 
-  for (const row of result.results || []) {
+  const rows = opts.publicView
+    ? applyCascade(result.results || [], await loadCascade(db, 'visuals'))
+    : result.results || [];
+
+  for (const row of rows) {
     if (opts.publicView && isExcludedRow(row)) continue;
     let meta: Record<string, unknown>;
     try {
@@ -208,8 +218,10 @@ export async function findGalleryById(
     .bind(id)
     .first<GalleryRow>();
   if (!row) return null;
-  if (opts.publicView && isExcludedRow(row)) return null;
-  return buildGalleryPayload(row, opts);
+  if (!opts.publicView) return buildGalleryPayload(row, opts);
+  const [effective] = applyCascade([row], await loadPageCascade(db, row.id));
+  if (!effective || isExcludedRow(effective)) return null;
+  return buildGalleryPayload(effective, opts);
 }
 
 /**
@@ -234,7 +246,11 @@ export async function findGalleryByStoryKey(
     )
     .all<GalleryRow>();
 
-  for (const row of result.results || []) {
+  const rows = opts.publicView
+    ? applyCascade(result.results || [], await loadCascade(db, 'visuals'))
+    : result.results || [];
+
+  for (const row of rows) {
     if (opts.publicView && isExcludedRow(row)) continue;
     let meta: Record<string, unknown>;
     try {

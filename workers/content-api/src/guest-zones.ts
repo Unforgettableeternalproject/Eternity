@@ -9,7 +9,12 @@ import { gateVerdict, type GuestFlags } from './guest-gate';
 import { guestSpoilerLevel, isReadableRow, NO_GATES } from './guest-readable';
 
 export { guestSpoilerLevel };
-import { isHiddenMeta, parseMetadata } from './visibility';
+import {
+  applyCascade,
+  isHiddenMeta,
+  loadCascade,
+  parseMetadata,
+} from './visibility';
 
 type Dict = Record<string, unknown>;
 
@@ -88,7 +93,8 @@ async function loadZonePages(
     .bind(zone, LEAF_TYPE[zone])
     .all<ZoneRow>();
   const gates = { concepts: NO_GATES.concepts, flags };
-  return (results || []).flatMap((row) => {
+  const rows = applyCascade(results || [], await loadCascade(db, zone));
+  return rows.flatMap((row) => {
     const meta = parseMetadata(row.metadata);
     return meta && isReadableRow(row, gates) ? [{ row, meta }] : [];
   });

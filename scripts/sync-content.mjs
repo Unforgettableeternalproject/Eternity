@@ -105,6 +105,9 @@ async function getPage(apiBase, area, slug) {
   );
 }
 
+/** 寫入後回報「公開素材清單需要重建」的那一端 */
+const stalePublicRefs = new Set();
+
 /** 透過 PUT 端點寫入頁面（保留來源端的 updatedAt） */
 async function putPage(apiBase, page) {
   try {
@@ -135,6 +138,7 @@ async function putPage(apiBase, page) {
       // 無從得知是 key 被別頁佔用，只會以為是網路或權限問題
       return { ok: false, error: json?.error || `HTTP ${res.status}` };
     }
+    if (json.publicRefsStale) stalePublicRefs.add(apiBase);
     return { ok: true };
   } catch (e) {
     return { ok: false, error: e.message };
@@ -449,6 +453,11 @@ async function main() {
         console.log(
           `   ✓ 本地清除 ${localResult.purged} 筆記錄 (截止: ${fmtTime(localResult.cutoffDate)})`
         );
+        if (localResult.skipped) {
+          console.log(
+            `     另有 ${localResult.skipped} 筆底下仍有子頁，暫不清除`
+          );
+        }
       } else {
         console.log('   ✗ 本地清除失敗');
       }
@@ -459,6 +468,11 @@ async function main() {
         console.log(
           `   ✓ 遠端清除 ${remoteResult.purged} 筆記錄 (截止: ${fmtTime(remoteResult.cutoffDate)})`
         );
+        if (remoteResult.skipped) {
+          console.log(
+            `     另有 ${remoteResult.skipped} 筆底下仍有子頁，暫不清除`
+          );
+        }
       } else {
         console.log('   ✗ 遠端清除失敗');
       }
@@ -651,6 +665,12 @@ async function main() {
   console.log(
     `✅ 完成！ ↑推送: ${totalPush}  ↓拉取: ${totalPull}  🗑刪除: ${totalDelete}  =同步: ${totalSkip}`
   );
+  for (const apiBase of stalePublicRefs) {
+    // 訪客限制開啟時，清單沒重建的頁面其圖片與音檔對訪客會是 403
+    console.log(
+      `⚠️  ${apiBase} 的公開素材清單需要重建：到文件站後台的可見度頁執行重建`
+    );
+  }
   console.log();
 }
 
