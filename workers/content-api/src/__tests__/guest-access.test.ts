@@ -31,6 +31,7 @@ import { computeGuestFlags } from '../guest-gate';
 import guestViewSource from '../guest-view.ts?raw';
 import guestContract from './fixtures/guest-contract.json';
 import indexSource from '../index.ts?raw';
+import narrationSource from '../narration.ts?raw';
 import pageVersionsSource from '../page-versions.ts?raw';
 import resendWebhookSource from '../resend-webhook.ts?raw';
 import rootRoutesSource from '../root-routes.ts?raw';
@@ -316,7 +317,15 @@ async function seedWorld() {
     parent: 'history/vol',
     sort: 1,
     content: rich('<p>cnry-body</p>'),
-    metadata: secretMetadata,
+    metadata: {
+      ...secretMetadata,
+      // 指標落在本頁目錄下，擋住它的只剩可讀性判定
+      narration: {
+        audioKey: 'narration/de324bd0cee340414853cc2cfa0bd750/cnryaudio.mp3',
+        manifestKey: 'narration/de324bd0cee340414853cc2cfa0bd750/cnrytext.json',
+        durationMs: 1000,
+      },
+    },
   });
   await seed({
     id: 'echoes/cnry-song',
@@ -452,6 +461,12 @@ async function seedWorld() {
       ],
     },
   });
+  for (const name of ['cnryaudio.mp3', 'cnrytext.json']) {
+    await testEnv.ASSETS_BUCKET.put(
+      `narration/de324bd0cee340414853cc2cfa0bd750/${name}`,
+      'cnry-narration'
+    );
+  }
   await testEnv.ASSETS_BUCKET.put('images/probe.txt', 'cnry-asset', {
     httpMetadata: { contentType: 'text/plain' },
   });
@@ -501,10 +516,34 @@ const ROUTES: Record<string, Route> = {
     get: [
       '/api/assets/images/probe.txt',
       '/api/assets/images/cnry-image.png',
+      '/api/assets/narration/de324bd0cee340414853cc2cfa0bd750/cnryaudio.mp3',
+      '/api/assets/narration/de324bd0cee340414853cc2cfa0bd750/cnrytext.json',
       '/api/assets/images/missing.png',
     ],
   },
   '/api/media-token': { kind: 'auth', get: ['/api/media-token'] },
+  '/^\\/api\\/narration\\/link\\/([a-z]+)\\/(.+)$/': {
+    kind: 'guest',
+    get: ['/api/narration/link/history/cnry-secret'],
+  },
+  '/^\\/api\\/narration\\/manifest\\/([a-z]+)\\/(.+)$/': {
+    kind: 'guest',
+    get: ['/api/narration/manifest/history/cnry-secret'],
+  },
+  '/^\\/api\\/narration\\/audio\\/([a-z]+)\\/(.+)$/': {
+    kind: 'guest',
+    get: ['/api/narration/audio/history/cnry-secret'],
+  },
+  '/^\\/api\\/narration\\/status\\/([a-z]+)\\/(.+)$/': {
+    kind: 'auth',
+    get: ['/api/narration/status/history/cnry-secret'],
+  },
+  '/^\\/api\\/narration\\/object\\/(.+)$/': {
+    kind: 'auth',
+    get: [
+      '/api/narration/object/narration%2Fde324bd0cee340414853cc2cfa0bd750%2Fcnryaudio.mp3',
+    ],
+  },
   '/api/admin/public-refs/backfill': { kind: 'no-get' },
   '/api/content/purge': { kind: 'no-get' },
   '/api/content/sync/import': { kind: 'no-get' },
@@ -742,6 +781,7 @@ const ROUTER_SOURCES = [
   adminVisibilitySource,
   adminMailSource,
   resendWebhookSource,
+  narrationSource,
 ];
 
 function routesInSource(): Set<string> {
@@ -803,6 +843,7 @@ describe('匿名可達 GET 的清單', () => {
     ].sort();
     expect(handlers).toEqual([
       'handleAdminMailRoutes',
+      'handleNarrationRoutes',
       'handlePageVersionRoutes',
       'handleResendWebhookRoutes',
       'handleRootRoutes',
@@ -1239,6 +1280,18 @@ describe('限制關閉', () => {
     expect(anchors.anchors).toHaveLength(3);
     const { keyMeta } = await get(`/api/interlink/keys/public${anchorsQuery}`);
     expect(keyMeta.title).toBe('cnry-keytitle');
+  });
+
+  it('匿名走一般資產路徑拿不到有聲書物件', async () => {
+    await setRestriction(false);
+    for (const name of ['cnryaudio.mp3', 'cnrytext.json']) {
+      const res = await call(
+        `/api/assets/narration/de324bd0cee340414853cc2cfa0bd750/${name}`
+      );
+      expect(res.status).toBe(404);
+      expect(res.text).not.toContain('cnry');
+    }
+    await setRestriction(null);
   });
 
   it('匿名拿到的是原始內容與完整 metadata', async () => {

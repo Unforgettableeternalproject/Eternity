@@ -28,3 +28,9 @@ export type {
   ConceptsRevision,
   DossierGroup,
 } from '../../../apps/uep/src/components/concepts/types';
+export { canonicalizePagePath } from '../../../apps/uep/src/lib/pagePath';
+export {
+  MANIFEST_LIMITS,
+  parseNarrationManifest,
+} from '../../../apps/uep/src/narration/manifest';
+export { isNarratablePage } from '../../../apps/uep/src/narration/pages';

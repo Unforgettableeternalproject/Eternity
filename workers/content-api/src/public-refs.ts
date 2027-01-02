@@ -23,6 +23,7 @@ import {
   NO_GATES,
   readableConceptsIds,
 } from './guest-view';
+import { isNarrationKey } from './narration-keys';
 import type { Env, PageRow } from './types';
 import { ALWAYS_PUBLIC_SQL, isGuestRestrictionEnabled } from './viewer-access';
 import { loadCascade, type Cascade } from './visibility';
@@ -285,6 +286,8 @@ function assetKeys(snapshot: {
 }): string[] {
   const keys = new Set<string>();
   for (const ref of collectAssetRefs(snapshot)) {
+    // 有聲書檔案不走資產端點，不進放行紀錄
+    if (isNarrationKey(ref.key)) continue;
     keys.add(ref.key);
     if (ref.literal) keys.add(ref.literal);
   }

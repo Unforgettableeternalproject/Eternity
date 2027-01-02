@@ -22,6 +22,8 @@
  * 只看列本身即可。管理端回應不套用。
  */
 
+import { publicNarrationMeta } from './narration-keys';
+
 type Dict = Record<string, unknown>;
 
 function asDict(value: unknown): Dict | null {
@@ -310,5 +312,5 @@ export function publicNodeFields(
 ): { title: string; metadata: Dict } {
   return isStaticallyLocked(meta)
     ? { title: '', metadata: stubMetadata(meta) }
-    : { title, metadata: meta };
+    : { title, metadata: publicNarrationMeta(meta) };
 }

@@ -118,6 +118,7 @@ function classifyConflict(body: Envelope): RestoreErrorCode {
   if (code === 'live_changed') return 'live_changed';
   if (code === 'page_deleted') return 'page_deleted';
   if (code === 'base_locked') return 'base_locked';
+  if (code === 'narration_locked') return 'narration_locked';
   // upsertPage 的 key 唯一性衝突沿用 `conflict` 形狀（無 code）
   if (body.conflict) return 'key_conflict';
   const text = `${code} ${body.error || ''}`.toLowerCase();
@@ -143,6 +144,8 @@ function conflictMessage(
       return '這個頁面目前處於刪除狀態，無法復原版本。請先還原頁面。';
     case 'base_locked':
       return 'Base 版本不可取消命名。要取消的話，請先把其他命名版本設為 Base。';
+    case 'narration_locked':
+      return '這個版本掛著有聲書音檔；請先移除或替換音檔，再取消命名。';
     case 'key_conflict':
       return conflictWith
         ? `這個版本使用的識別 key 已被〈${conflictWith}〉佔用，無法復原。`
@@ -182,6 +185,7 @@ export function parseSummary(raw: Record<string, unknown>): VersionSummary {
         ? raw.hasMissingAssets
         : undefined,
     contentHash: asString(raw.contentHash ?? raw.content_hash) || undefined,
+    bodyHash: asString(raw.bodyHash) || undefined,
   };
 }
 
@@ -238,8 +242,13 @@ function parseAssets(v: unknown): AssetRefStatus[] {
 
 // ── API ─────────────────────────────────────────────────────────
 
-export async function listVersions(pageId: string): Promise<VersionList> {
-  const { body } = await request(`${BASE}?page=${encodeURIComponent(pageId)}`);
+export async function listVersions(
+  pageId: string,
+  options: { bodyHash?: boolean } = {}
+): Promise<VersionList> {
+  const { body } = await request(
+    `${BASE}?page=${encodeURIComponent(pageId)}${options.bodyHash ? '&bodyHash=1' : ''}`
+  );
   const data = (body.data ?? {}) as Record<string, unknown>;
   const rows = data.versions as unknown;
   const versions = Array.isArray(rows)
@@ -256,6 +265,9 @@ export async function listVersions(pageId: string): Promise<VersionList> {
       unnamed: asNumber(counts.unnamed),
       named: asNumber(counts.named),
     },
+    ...(typeof data.liveBodyHash === 'string'
+      ? { liveBodyHash: data.liveBodyHash }
+      : {}),
     liveHash:
       typeof liveHashRaw === 'string' && liveHashRaw
         ? liveHashRaw

@@ -46,6 +46,8 @@ export interface VersionSummary {
   /** 伺服器若在列表就帶遺失素材旗標則顯示警示點；缺省視為未知 */
   hasMissingAssets?: boolean;
   contentHash?: string;
+  /** 只算內文的雜湊；要求時才附，且只有命名版本有 */
+  bodyHash?: string;
 }
 
 export interface VersionList {
@@ -56,6 +58,8 @@ export interface VersionList {
   counts: { unnamed: number; named: number };
   /** 目前頁面內容的 hash，復原時作為 expectedLiveHash */
   liveHash: string | null;
+  /** 目前內文的雜湊（只算內文）；要求時才附 */
+  liveBodyHash?: string;
 }
 
 export interface AssetRefStatus {
@@ -117,5 +121,6 @@ export type RestoreErrorCode =
   | 'key_conflict'
   | 'page_deleted'
   | 'base_locked'
+  | 'narration_locked'
   | 'conflict'
   | 'unknown';

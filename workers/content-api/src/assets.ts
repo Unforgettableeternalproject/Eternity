@@ -7,7 +7,7 @@ interface ContentLikeBlock {
 
 // key 可能含空白、括號與中文（上傳保留原檔名），因此邊界一律由外層決定：
 // 整個字串、HTML 屬性的引號，最後才是純文字裡的空白。
-const KEY_PREFIX = '(?:images|audio|files)(?:/|%2[Ff])';
+const KEY_PREFIX = '(?:images|audio|files|narration)(?:/|%2[Ff])';
 /** 整個字串就是一個裸 key */
 const bareKeyRegex = new RegExp(`^${KEY_PREFIX}[^<>"\\n]+$`);
 /** 整個字串就是一個資產網址 */

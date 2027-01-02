@@ -31,6 +31,8 @@ interface EditorInspectorProps {
   gateFields?: React.ReactNode;
   /** 對訪客公開的設定（直接寫入，不走頁面存檔），由 RichEditor 傳入 */
   visibilityFields?: React.ReactNode;
+  /** 有聲書區塊，僅小說內文頁由 RichEditor 傳入 */
+  narrationFields?: React.ReactNode;
 }
 
 const STATUS_LABELS: Record<string, string> = {
@@ -64,6 +66,7 @@ export default function EditorInspector({
   modeFields,
   gateFields,
   visibilityFields,
+  narrationFields,
 }: EditorInspectorProps) {
   const handleChange =
     <T,>(setter: (v: T) => void) =>
@@ -132,6 +135,8 @@ export default function EditorInspector({
 
       {/* mode-specific 欄位由 registry 注入 */}
       {modeFields}
+
+      {narrationFields}
 
       <div className="ned-inspector-sep" />
 

@@ -4,10 +4,13 @@
  * 訪客限制關閉時維持長效公開快取。開啟時，只有公開引用的檔案可匿名讀取；
  * 其他需要 media token 或管理端身分。拒絕回應不區分檔案是否存在，
  * 且在碰 R2 之前就決定。
+ *
+ * 有聲書前綴的檔案不由這個端點提供，任何身分與開關狀態皆然。
  */
 
 import { requireJwtOrApiToken } from './auth';
 import { verifyMediaToken } from './media-token';
+import { isNarrationKey } from './narration-keys';
 import { isRevocationReady } from './public-refs';
 import { loginRequiredResponse, readGuestRestriction } from './viewer-access';
 import { resolveAncestors, type VisibilityNode } from './visibility';
@@ -128,6 +131,73 @@ function matchesEtag(request: Request, etag: string): boolean {
     .some((value) => value === '*' || value === etag);
 }
 
+/** R2 物件轉回應；有處理 Range 時回 206 與 `Content-Range` */
+function bodyResponse(
+  obj: R2ObjectBody,
+  headers: Headers,
+  ranged: boolean
+): Response {
+  // R2 有處理 Range 時會在 obj.range 回傳實際範圍
+  if (ranged && obj.range) {
+    const r = obj.range;
+    const offset = 'offset' in r ? (r.offset ?? 0) : 0;
+    const length = 'length' in r ? r.length : undefined;
+    const suffix = 'suffix' in r ? r.suffix : undefined;
+    let start: number;
+    let end: number;
+    if (suffix != null) {
+      start = obj.size - suffix;
+      end = obj.size - 1;
+    } else if (length != null) {
+      start = offset;
+      end = offset + length - 1;
+    } else {
+      start = offset;
+      end = obj.size - 1;
+    }
+    headers.set('Content-Length', String(end - start + 1));
+    headers.set('Content-Range', `bytes ${start}-${end}/${obj.size}`);
+    return new Response(obj.body, { status: 206, headers });
+  }
+  headers.set('Content-Length', String(obj.size));
+  return new Response(obj.body, { headers });
+}
+
+/**
+ * 以固定標頭送出單一物件（GET／HEAD，支援 Range）。不做任何授權判定。
+ * 物件不存在回 null。
+ */
+export async function rangeResponse(
+  bucket: R2Bucket,
+  key: string,
+  request: Request,
+  init: Record<string, string>
+): Promise<Response | null> {
+  const headers = new Headers(init);
+  headers.set('Accept-Ranges', 'bytes');
+  if (request.method === 'HEAD') {
+    const head = await bucket.head(key);
+    if (!head) return null;
+    headers.set('Content-Length', String(head.size));
+    return new Response(null, { headers });
+  }
+  const ranged = request.headers.has('Range');
+  let obj: R2ObjectBody | null;
+  try {
+    obj = await bucket.get(
+      key,
+      ranged ? { range: request.headers } : undefined
+    );
+  } catch (error) {
+    // R2 對超出檔案大小的範圍丟例外
+    const head = ranged ? await bucket.head(key) : null;
+    if (!head) throw error;
+    headers.set('Content-Range', `bytes */${head.size}`);
+    return new Response(null, { status: 416, headers });
+  }
+  return obj ? bodyResponse(obj, headers, ranged) : null;
+}
+
 export async function serveAsset(
   request: Request,
   env: Env,
@@ -136,6 +206,9 @@ export async function serveAsset(
   key: string | null,
   cors: Record<string, string>
 ): Promise<Response> {
+  // 排在所有放行判定之前
+  if (key !== null && isNarrationKey(key)) return notFound('private', cors);
+
   const grant = await resolveGrant(request, env, url, key);
   if (!grant) return loginRequiredResponse(cors);
   if (key === null) return notFound(grant, cors);
@@ -164,29 +237,5 @@ export async function serveAsset(
     rangeHeader ? { range: request.headers } : undefined
   );
   if (!obj) return notFound(grant, cors);
-  const headers = baseHeaders(obj, grant, cors);
-  // R2 有處理 Range 時會在 obj.range 回傳實際範圍
-  if (rangeHeader && obj.range) {
-    const r = obj.range;
-    const offset = 'offset' in r ? (r.offset ?? 0) : 0;
-    const length = 'length' in r ? r.length : undefined;
-    const suffix = 'suffix' in r ? r.suffix : undefined;
-    let start: number;
-    let end: number;
-    if (suffix != null) {
-      start = obj.size - suffix;
-      end = obj.size - 1;
-    } else if (length != null) {
-      start = offset;
-      end = offset + length - 1;
-    } else {
-      start = offset;
-      end = obj.size - 1;
-    }
-    headers.set('Content-Length', String(end - start + 1));
-    headers.set('Content-Range', `bytes ${start}-${end}/${obj.size}`);
-    return new Response(obj.body, { status: 206, headers });
-  }
-  headers.set('Content-Length', String(obj.size));
-  return new Response(obj.body, { headers });
+  return bodyResponse(obj, baseHeaders(obj, grant, cors), !!rangeHeader);
 }

@@ -63,6 +63,8 @@ import {
 import EditorInspector, {
   Section as InspectorSection,
 } from './EditorInspector';
+import NarrationSection, { type NarrationRef } from './NarrationSection';
+import { isNarratablePage } from '../../narration/pages';
 import { LAYOUT_OPTIONS } from './VisualsEditorBody';
 import EchoesEditorBody, {
   parseEchoesData,
@@ -247,6 +249,15 @@ export default function RichEditor({
   const [pendingReorder, setPendingReorder] = useState<PendingReorder | null>(
     null
   );
+  // 有聲書指標：draft 是尚未儲存的變更（null＝移除，undefined＝沒動過），
+  // saved 是最後一次已知存在伺服器上的值
+  const [narrationDraft, setNarrationDraft] = useState<
+    NarrationRef | null | undefined
+  >(undefined);
+  const [savedNarration, setSavedNarration] = useState<
+    NarrationRef | undefined
+  >(initialMetadata?.narration);
+  const [narrationRevision, setNarrationRevision] = useState(0);
   const isPageDirty =
     dirtyTitle || dirtyTiptap || dirtyMetadata || dirtyStructured;
   const isDirty = isPageDirty || pendingReorder !== null;
@@ -682,6 +693,13 @@ export default function RichEditor({
 
       const metadata: Record<string, any> = {
         ...metadataBase,
+        // 一律明寫：移除時要蓋掉底稿裡的舊值，沒動過則沿用伺服器現值
+        narration:
+          narrationDraft !== undefined
+            ? (narrationDraft ?? undefined)
+            : latestMetadata
+              ? latestMetadata.narration
+              : savedNarration,
         ...(hidden ? { hidden: true } : { hidden: undefined }),
         ...(locked ? { locked: true } : { locked: undefined }),
         // 進度頁 toggle：true 才寫入，false 一律清除以維持存檔精簡
@@ -752,6 +770,12 @@ export default function RichEditor({
       );
       const json = await res.json();
       if (!json.ok) throw new Error(json.error || 'Save failed');
+      // 伺服器會替新掛上的音檔補內文雜湊，以回應的值為準
+      setSavedNarration(json.data?.metadata?.narration);
+      setNarrationDraft((current) =>
+        current === narrationDraft ? undefined : current
+      );
+      setNarrationRevision((n) => n + 1);
       // 更新快照並重置 dirty
       if (editor) initialContentRef.current = editor.getHTML();
       initialTitleRef.current = title;
@@ -808,6 +832,8 @@ export default function RichEditor({
     storageSubcats,
     needsSubcatSelector,
     storageSubcat,
+    narrationDraft,
+    savedNarration,
   ]);
 
   // 載入 clearing 的 subcategory 定義（stuff 頁面用）
@@ -1604,8 +1630,11 @@ export default function RichEditor({
         setAudioPickerItems([]);
         return;
       }
+      // 有聲書音檔走專用端點，插進內文會是壞連結
       const items = json.data.items.filter(
-        (i) => i.contentType?.startsWith('audio/') || i.key.startsWith('audio/')
+        (i) =>
+          !i.key.startsWith('narration/') &&
+          (i.contentType?.startsWith('audio/') || i.key.startsWith('audio/'))
       );
       items.sort((a, b) => {
         if (a.referenced === b.referenced) return 0;
@@ -3233,6 +3262,25 @@ export default function RichEditor({
               pageStatus={pageStatus}
               createdAt={createdAt}
               updatedAt={updatedAt}
+              narrationFields={
+                editor &&
+                !loadedRedacted &&
+                isNarratablePage(area, pageType) ? (
+                  <NarrationSection
+                    editor={editor}
+                    pageId={currentPageId}
+                    pagePath={`${area}/${pageSlug}`}
+                    apiBase={apiBase}
+                    saved={savedNarration}
+                    draft={narrationDraft}
+                    revision={narrationRevision}
+                    onDraftChange={(next) => {
+                      setNarrationDraft(next);
+                      setDirtyMetadata(true);
+                    }}
+                  />
+                ) : undefined
+              }
               visibilityFields={
                 <PageVisibilityControl
                   pageId={currentPageId}

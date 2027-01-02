@@ -117,6 +117,8 @@ async function putPage(apiBase, page) {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
+          // 讓伺服器照收來源端的有聲書指標，不要求本端有對應版本
+          'X-Content-Sync': '1',
           ...authHeaders(apiBase),
         },
         body: JSON.stringify({
@@ -691,6 +693,42 @@ async function listAssets(apiBase) {
   }
 }
 
+/**
+ * 有聲書檔案另外依前綴列到底：一般清單只取第一頁，排序在後的 key 會被截掉
+ */
+async function listNarrationAssets(apiBase) {
+  const keys = [];
+  let cursor;
+  do {
+    const query = new URLSearchParams({ prefix: 'narration/', limit: '500' });
+    if (cursor) query.set('cursor', cursor);
+    const res = await fetch(`${apiBase}/api/assets?${query}`, {
+      headers: authHeaders(apiBase),
+    });
+    abortOnAuthFailure(res, '文件站 R2 有聲書資產', apiBase);
+    const json = res.ok ? await safeJson(res) : null;
+    if (!json?.ok) {
+      console.log(`⚠️  ${apiBase} 的有聲書檔案清單讀取失敗，這次可能漏同步`);
+      break;
+    }
+    keys.push(...(json.data?.items || []).map((i) => i.key));
+    cursor = json.data?.cursor;
+  } while (cursor);
+  return keys;
+}
+
+/** 一般清單併上完整的有聲書清單 */
+async function listAllAssets(apiBase) {
+  const [general, narration] = await Promise.all([
+    listAssets(apiBase),
+    listNarrationAssets(apiBase).catch(() => {
+      console.log(`⚠️  ${apiBase} 的有聲書檔案清單讀取失敗，這次可能漏同步`);
+      return [];
+    }),
+  ]);
+  return [...new Set([...general, ...narration])];
+}
+
 /** 列出已刪除的資產紀錄 */
 async function listDeletedAssets(apiBase) {
   try {
@@ -723,9 +761,35 @@ async function recordDeletions(apiBase, keys) {
   }
 }
 
+/** 有聲書檔案不走一般資產端點，以專用端點讀寫原始位元組 */
+const isNarrationKey = (key) => key.startsWith('narration/');
+
+async function transferNarration(fromBase, toBase, key) {
+  const path = `/api/narration/object/${encodeURIComponent(key)}`;
+  const res = await fetch(`${fromBase}${path}`, {
+    headers: authHeaders(fromBase),
+  });
+  if (!res.ok) return false;
+  const upload = await fetch(`${toBase}${path}`, {
+    method: 'PUT',
+    headers: {
+      'Content-Type':
+        res.headers.get('content-type') || 'application/octet-stream',
+      ...authHeaders(toBase),
+    },
+    body: await res.blob(),
+  });
+  if (!upload.ok) return false;
+  const json = await safeJson(upload);
+  return json?.ok ?? false;
+}
+
 /** 從來源下載檔案並上傳到目標（保留原始 key） */
 async function transferAsset(fromBase, toBase, key) {
   try {
+    if (isNarrationKey(key)) {
+      return await transferNarration(fromBase, toBase, key);
+    }
     const res = await fetch(
       `${fromBase}/api/assets/${encodeURIComponent(key)}`,
       { headers: authHeaders(fromBase) }
@@ -770,8 +834,8 @@ async function deleteAsset(apiBase, key) {
 async function syncAssets() {
   const [localKeys, remoteKeys, localDeleted, remoteDeleted] =
     await Promise.all([
-      listAssets(LOCAL_API),
-      listAssets(REMOTE_API),
+      listAllAssets(LOCAL_API),
+      listAllAssets(REMOTE_API),
       listDeletedAssets(LOCAL_API),
       listDeletedAssets(REMOTE_API),
     ]);
@@ -817,6 +881,17 @@ async function syncAssets() {
     }
   }
 
+  // 頁面同步會帶著 metadata.narration 過去，檔案沒跟上要講出來
+  const narrationPending = new Set(
+    [...toPush, ...toPull].filter(isNarrationKey)
+  );
+  const warnNarration = () => {
+    if (narrationPending.size === 0) return;
+    console.log(
+      `⚠️  ${narrationPending.size} 個有聲書檔案沒有同步：指向它們的頁面在另一端沒有音檔`
+    );
+  };
+
   const hasChanges =
     toPush.length > 0 ||
     toPull.length > 0 ||
@@ -859,6 +934,7 @@ async function syncAssets() {
     );
     if (answer === 'n' || answer === 'no') {
       console.log('   ⏭ 跳過\n');
+      warnNarration();
       return;
     }
     if (answer === 'push') {
@@ -880,6 +956,7 @@ async function syncAssets() {
         continue;
       }
       const ok = await transferAsset(LOCAL_API, REMOTE_API, key);
+      if (ok) narrationPending.delete(key);
       console.log(ok ? `  ↑ ${key}` : `  ✗ 推送失敗 ${key}`);
     }
   }
@@ -893,6 +970,7 @@ async function syncAssets() {
         continue;
       }
       const ok = await transferAsset(REMOTE_API, LOCAL_API, key);
+      if (ok) narrationPending.delete(key);
       console.log(ok ? `  ↓ ${key}` : `  ✗ 拉取失敗 ${key}`);
     }
   }
@@ -923,6 +1001,7 @@ async function syncAssets() {
     }
   }
 
+  if (!DRY_RUN) warnNarration();
   console.log();
 }
 

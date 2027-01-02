@@ -415,6 +415,18 @@ async function fetchSeedSiteHomepage() {
 // ═══════════════════════════════════════════════════════════════
 
 /**
+ * 拿掉有聲書的指標：音檔與對照檔不在 test bucket，而指標所屬的版本也只存在
+ * 來源端，帶過去會被 Worker 拒絕。
+ */
+function withoutNarration(metadata) {
+  if (!metadata || typeof metadata !== 'object' || !('narration' in metadata)) {
+    return metadata;
+  }
+  const { narration: _narration, ...rest } = metadata;
+  return rest;
+}
+
+/**
  * 將 page 物件寫入 test Worker（PUT /api/content/:area/:slug）。
  * JSON 欄位（content、metadata）用 JSON.stringify 序列化，避免 cp950 問題。
  */
@@ -427,7 +439,7 @@ async function writePage(page, token) {
   const body = {
     title: page.title,
     content: page.content, // 已是物件，API 接受 object 或 string
-    metadata: page.metadata,
+    metadata: withoutNarration(page.metadata),
     status: page.status || 'synced',
     pageType: page.pageType,
     sortOrder: page.sortOrder ?? 0,
