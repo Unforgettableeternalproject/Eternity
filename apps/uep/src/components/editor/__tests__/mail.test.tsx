@@ -21,12 +21,19 @@ import type {
   DeliveryCounts,
   SendOutcome,
 } from '../mail/mailApi';
-import { errorText, LIMITS, RETRY_DELAYS_MS } from '../mail/mailLogic';
+import {
+  errorText,
+  LIMITS,
+  resumeQuestion,
+  RETRY_DELAYS_MS,
+  todayRemaining,
+} from '../mail/mailLogic';
 import {
   getRunnerState,
   resetRunner,
   startSending,
   stopSending,
+  touchRunner,
 } from '../mail/sendRunner';
 
 const env = vi.hoisted(() => ({
@@ -62,6 +69,7 @@ const mocked = vi.mocked(api);
 const ID = '0f8fad5b-d9cb-469f-a165-70867728950e';
 const EMAIL = 'reader@example.com';
 const BASE = 'https://prod.example';
+const ORIGIN = { base: BASE, label: '正式環境' };
 
 const ok = <T,>(data: T) => ({ ok: true, data });
 const fail = (error: string, details?: api.MailResult<never>['details']) => ({
@@ -133,7 +141,12 @@ const candidate = (
   ...extra,
 });
 
-const quota = { day: '2027-01-02', limit: 50, used: 5, remaining: 45 };
+const quota = {
+  day: new Date().toISOString().slice(0, 10),
+  limit: 50,
+  used: 5,
+  remaining: 45,
+};
 const overview = { recipients: 12, quota, batchSize: 10, mailConfigured: true };
 
 const report = (
@@ -606,7 +619,7 @@ describe('逐批寄送', () => {
       .mockResolvedValueOnce(report('sent'))
       .mockResolvedValueOnce(report('sent'))
       .mockResolvedValueOnce(report('done', { status: 'done' }));
-    startSending(ID, BASE);
+    startSending(ID, ORIGIN);
     await flush();
     expect(mocked.sendNext).toHaveBeenCalledTimes(3);
     expect(getRunnerState().phase).toBe('done');
@@ -619,7 +632,7 @@ describe('逐批寄送', () => {
     'mail_unavailable',
   ] as const)('%s 停下並顯示原因', async (outcome) => {
     mocked.sendNext.mockResolvedValue(report(outcome));
-    startSending(ID, BASE);
+    startSending(ID, ORIGIN);
     await vi.advanceTimersByTimeAsync(600_000);
     expect(mocked.sendNext).toHaveBeenCalledTimes(1);
     expect(getRunnerState().phase).toBe('stopped');
@@ -630,7 +643,7 @@ describe('逐批寄送', () => {
     '%s 依間隔重試到上限',
     async (outcome) => {
       mocked.sendNext.mockResolvedValue(report(outcome));
-      startSending(ID, BASE);
+      startSending(ID, ORIGIN);
       await flush();
       for (const [i, delay] of RETRY_DELAYS_MS.entries()) {
         await vi.advanceTimersByTimeAsync(delay - 1);
@@ -652,7 +665,7 @@ describe('逐批寄送', () => {
       .mockResolvedValueOnce(report('sent'))
       .mockResolvedValueOnce(report('busy'))
       .mockResolvedValue(report('done', { status: 'done' }));
-    startSending(ID, BASE);
+    startSending(ID, ORIGIN);
     await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0] * 2);
     expect(mocked.sendNext).toHaveBeenCalledTimes(4);
   });
@@ -661,7 +674,7 @@ describe('逐批寄送', () => {
     mocked.sendNext
       .mockResolvedValueOnce(fail('TypeError: Failed to fetch'))
       .mockResolvedValue(report('done', { status: 'done' }));
-    startSending(ID, BASE);
+    startSending(ID, ORIGIN);
     await flush();
     expect(mocked.sendNext).toHaveBeenCalledTimes(1);
     await vi.advanceTimersByTimeAsync(RETRY_DELAYS_MS[0]);
@@ -677,7 +690,7 @@ describe('逐批寄送', () => {
     'not_found',
   ])('%s 不重試', async (code) => {
     mocked.sendNext.mockResolvedValue(fail(code));
-    startSending(ID, BASE);
+    startSending(ID, ORIGIN);
     await vi.advanceTimersByTimeAsync(600_000);
     expect(mocked.sendNext).toHaveBeenCalledTimes(1);
     expect(getRunnerState()).toMatchObject({ phase: 'stopped', error: code });
@@ -688,11 +701,11 @@ describe('逐批寄送', () => {
     mocked.sendNext
       .mockReturnValueOnce(new Promise((resolve) => (release = resolve)))
       .mockResolvedValue(report('done', { status: 'done' }));
-    startSending(ID, BASE);
-    startSending(ID, BASE);
-    expect(startSending('other', BASE)).toBe(false);
+    startSending(ID, ORIGIN);
+    startSending(ID, ORIGIN);
+    expect(startSending('other', ORIGIN)).toBe(false);
     stopSending();
-    startSending(ID, BASE);
+    startSending(ID, ORIGIN);
     await flush();
     expect(mocked.sendNext).toHaveBeenCalledTimes(1);
     release(report('sent'));
@@ -707,7 +720,7 @@ describe('逐批寄送', () => {
       env.target = { base: 'https://test.example', label: '測試環境' };
       return report('sent');
     });
-    startSending(ID, BASE);
+    startSending(ID, ORIGIN);
     await flush();
     expect(mocked.sendNext).toHaveBeenCalledTimes(1);
     expect(getRunnerState().phase).toBe('stopped');
@@ -814,8 +827,10 @@ describe('寄送進度與操作', () => {
     mocked.fetchCampaign.mockResolvedValue(ok(detail({ status: 'done' })));
     resumeSending();
     expect(await screen.findByText('已完成')).toBeInTheDocument();
-    expect(button('繼續寄送')).toBeDisabled();
-    expect(button('取消寄送')).toBeDisabled();
+    await waitFor(() =>
+      expect(screen.queryByRole('button', { name: '繼續寄送' })).toBeNull()
+    );
+    expect(screen.queryByRole('button', { name: '取消寄送' })).toBeNull();
   });
 
   it('暫停的通知在別處收尾後，重新讀取顯示為完成', async () => {
@@ -1020,7 +1035,7 @@ describe('目標環境', () => {
     );
     const view = render(<MailManager />);
     act(() => {
-      startSending(ID, BASE);
+      startSending(ID, ORIGIN);
     });
     act(() => {
       leave(view.unmount);
@@ -1045,7 +1060,7 @@ describe('暫停與常駐提示', () => {
 
   it('暫停請求失敗時說明排程可能續寄', async () => {
     mocked.pauseCampaign.mockResolvedValue(fail('TypeError: Failed to fetch'));
-    await openProgress({ pauseReason: 'budget' });
+    await openProgress({ status: 'sending' });
     click('暫停');
     expect(
       await screen.findByText(/可能仍在寄送，請重新讀取確認/)
@@ -1078,7 +1093,7 @@ describe('暫停與常駐提示', () => {
     mocked.sendNext.mockReturnValue(new Promise(() => {}));
     await openDraft();
     act(() => {
-      startSending('other', BASE, '另一封');
+      startSending('other', ORIGIN, '另一封');
     });
     click('確認寄出…');
     expect(
@@ -1294,7 +1309,7 @@ describe('寄送提示在各子畫面', () => {
     await act(async () => {
       fireEvent(window, new Event('focus'));
     });
-    expect(screen.queryByText(/才能暫停/)).toBeNull();
+    expect(screen.queryByText(/切換環境時，/)).toBeNull();
   });
 
   it('資料表未建立而停下時，提示與狀態卡並存', async () => {
@@ -1329,8 +1344,10 @@ describe('寄送提示在各子畫面', () => {
     env.target = TEST;
     click('暫停寄送');
     expect(mocked.pauseCampaign).not.toHaveBeenCalled();
-    const note = screen.getByText(/要切回正式環境才能暫停/);
-    expect(note).toHaveTextContent('正式環境的通知「一月通知」仍在寄送狀態');
+    const note = screen.getByText(/要暫停請切回正式環境/);
+    expect(note).toHaveTextContent(
+      '切換環境時，正式環境的通知「一月通知」正在寄送中'
+    );
     expect(note).toHaveTextContent('正式環境的每日排程可能續寄');
     expect(screen.queryByRole('group', { name: '寄送中' })).toBeNull();
 
@@ -1339,9 +1356,9 @@ describe('寄送提示在各子畫面', () => {
     await act(async () => {
       fireEvent(window, new Event('focus'));
     });
-    expect(screen.getByText(/可以從清單開啟它按「暫停」/)).toBeInTheDocument();
+    expect(screen.getByText(/要暫停請從清單開啟它/)).toBeInTheDocument();
     click('關閉提示');
-    expect(screen.queryByText(/仍在寄送狀態/)).toBeNull();
+    expect(screen.queryByText(/切換環境時，/)).toBeNull();
   });
 
   it.each([
@@ -1360,9 +1377,7 @@ describe('寄送提示在各子畫面', () => {
         focus();
       });
     }
-    expect(
-      await screen.findByText(/要切回正式環境才能暫停/)
-    ).toBeInTheDocument();
+    expect(await screen.findByText(/要暫停請切回正式環境/)).toBeInTheDocument();
     expect(mocked.pauseCampaign).not.toHaveBeenCalled();
   });
 
@@ -1374,7 +1389,7 @@ describe('寄送提示在各子畫面', () => {
     await act(async () => {
       fireEvent(window, new Event('focus'));
     });
-    expect(screen.getByText(/要切回正式環境才能暫停/)).toHaveTextContent(
+    expect(screen.getByText(/要暫停請切回正式環境/)).toHaveTextContent(
       '可能仍在寄送狀態'
     );
   });
@@ -1387,7 +1402,7 @@ describe('寄送提示在各子畫面', () => {
     await act(async () => {
       fireEvent(window, new Event('focus'));
     });
-    expect(screen.getByText(/要切回測試環境才能暫停/)).not.toHaveTextContent(
+    expect(screen.getByText(/要暫停請切回測試環境/)).not.toHaveTextContent(
       '排程'
     );
   });
@@ -1515,5 +1530,526 @@ describe('較舊的回應晚到', () => {
       slow.resolve(ok({ campaigns: [summary({ subject: '舊的主旨' })] }))
     );
     expect(screen.queryByText('舊的主旨')).toBeNull();
+  });
+});
+
+describe('切換環境時請求還沒回來', () => {
+  /** 請求掛住、切到測試環境並讓畫面先處理切換，再放行請求 */
+  const switchDuring = async (release: () => void) => {
+    env.target = TEST;
+    await act(async () => {
+      fireEvent(window, new Event('focus'));
+    });
+    await act(async () => release());
+  };
+
+  const held = (mock: { mockReturnValue: (value: never) => unknown }) => {
+    let resolve: (value: unknown) => void = () => {};
+    mock.mockReturnValue(new Promise((done) => (resolve = done)) as never);
+    return (value: unknown) => () => resolve(value);
+  };
+
+  const expectProdLeft = async () => {
+    const note = await screen.findByText(/切換環境時，/);
+    expect(note).toHaveTextContent('正式環境的通知');
+    expect(note).toHaveTextContent('正式環境的每日排程可能續寄');
+    expect(screen.queryByText(/測試環境的通知/)).toBeNull();
+    expect(mocked.sendNext).not.toHaveBeenCalled();
+  };
+
+  it('確認寄出', async () => {
+    const release = held(mocked.confirmCampaign);
+    await openDraft();
+    click('確認寄出…');
+    fireEvent.click(await screen.findByRole('button', { name: '寄給 12 人' }));
+    await switchDuring(release(ok({ campaign: summary() })));
+    await expectProdLeft();
+  });
+
+  it('繼續寄送（先解除暫停）', async () => {
+    const release = held(mocked.resumeCampaign);
+    await openProgress({
+      pauseReason: 'manual',
+      counts: counts({ queued: 3 }),
+    });
+    resumeSending();
+    await switchDuring(release(ok({ campaign: summary() })));
+    await expectProdLeft();
+  });
+
+  it('重試', async () => {
+    const release = held(mocked.retryCampaign);
+    await openProgress({ status: 'done', counts: counts({ failed: 1 }) });
+    click('重試失敗的 1 封');
+    click('確定重試');
+    await switchDuring(
+      release(ok({ queued: 1, campaign: summary({ status: 'sending' }) }))
+    );
+    await expectProdLeft();
+  });
+});
+
+describe('額度用完由排程續寄', () => {
+  const quotaStop = async (pauseReason: 'budget' | 'provider_quota') => {
+    mocked.sendNext.mockResolvedValue(
+      report(pauseReason, { status: 'paused', pauseReason })
+    );
+    await openProgress({ status: 'sending', counts: counts({ queued: 3 }) });
+    resumeSending();
+    return screen.findByRole('group', { name: '寄送已停下' });
+  };
+  const switchTo = async (next: typeof TEST) => {
+    env.target = next;
+    await act(async () => {
+      fireEvent(window, new Event('focus'));
+    });
+  };
+
+  it.each(['budget', 'provider_quota'] as const)(
+    '%s：正式環境說明會自動續寄並可暫停',
+    async (reason) => {
+      const banner = await quotaStop(reason);
+      expect(banner).toHaveTextContent('每日排程會自動續寄，不想寄要按暫停。');
+      expect(banner).not.toHaveTextContent('才會接著寄');
+      fireEvent.click(within(banner).getByRole('button', { name: '暫停寄送' }));
+      await waitFor(() =>
+        expect(mocked.pauseCampaign).toHaveBeenCalledWith(ID)
+      );
+    }
+  );
+
+  it('切換環境的提示也涵蓋這個狀態', async () => {
+    await quotaStop('budget');
+    await switchTo(TEST);
+    const note = screen.getByText(/切換環境時，/);
+    expect(note).toHaveTextContent('因額度用完暫停');
+    expect(note).toHaveTextContent('不想寄要切回正式環境按「暫停」');
+  });
+
+  it('測試環境不提排程，切換後也不提示', async () => {
+    env.target = TEST;
+    const banner = await quotaStop('budget');
+    expect(banner).not.toHaveTextContent('排程');
+    expect(
+      within(banner).queryByRole('button', { name: '暫停寄送' })
+    ).toBeNull();
+    await switchTo(ORIGIN);
+    expect(screen.queryByText(/切換環境時，/)).toBeNull();
+  });
+
+  it('多筆提示並列，不互相覆蓋', async () => {
+    mocked.sendNext.mockReturnValue(new Promise(() => {}) as never);
+    render(<MailManager />);
+    await act(async () => {});
+    act(() => {
+      startSending(ID, ORIGIN, '甲');
+    });
+    await switchTo(TEST);
+    act(() => {
+      startSending('other', TEST, '乙');
+    });
+    await switchTo(ORIGIN);
+    expect(screen.getByText(/正式環境的通知「甲」/)).toBeInTheDocument();
+    expect(screen.getByText(/測試環境的通知「乙」/)).toBeInTheDocument();
+  });
+});
+
+describe('橫幅訊息綁定寄送對象', () => {
+  const pending = () => {
+    let resolve: (value: unknown) => void = () => {};
+    mocked.pauseCampaign.mockReturnValue(
+      new Promise((done) => (resolve = done)) as never
+    );
+    return () => act(async () => resolve(fail('TypeError: x')));
+  };
+
+  const start = async (id: string, subject: string) => {
+    act(() => {
+      startSending(id, ORIGIN, subject);
+    });
+    await act(async () => {});
+  };
+
+  beforeEach(() => {
+    mocked.sendNext.mockReturnValue(new Promise(() => {}) as never);
+  });
+
+  it('回覆前改寄另一封，失敗訊息仍保留並標明是哪一封', async () => {
+    const release = pending();
+    render(<MailManager />);
+    await act(async () => {});
+    await start(ID, '甲');
+    click('暫停寄送');
+    // 乙的迴圈要先等甲的批次回覆，這裡只看提示
+    await start('other', '乙');
+    await release();
+    const failure = screen.getByRole('group', { name: '暫停結果' });
+    expect(failure).toHaveTextContent('正式環境的通知「甲」暫停失敗。');
+    expect(screen.getByRole('group', { name: '寄送中' })).toHaveTextContent(
+      '乙'
+    );
+    click('關閉訊息');
+    expect(screen.queryByRole('group', { name: '暫停結果' })).toBeNull();
+  });
+
+  it('回覆前同一封又開始寄送，就不顯示失敗訊息', async () => {
+    const release = pending();
+    render(<MailManager />);
+    await act(async () => {});
+    await start(ID, '甲');
+    click('暫停寄送');
+    await start(ID, '甲');
+    await release();
+    expect(screen.queryByText(/暫停失敗/)).toBeNull();
+  });
+
+  it('另一封開始寄送不清掉既有訊息，切換環境後仍看得出環境', async () => {
+    mocked.pauseCampaign.mockResolvedValue(fail('TypeError: x'));
+    render(<MailManager />);
+    await act(async () => {});
+    await start(ID, '甲');
+    await act(async () => click('暫停寄送'));
+    await start('other', '乙');
+    env.target = TEST;
+    await act(async () => {
+      fireEvent(window, new Event('focus'));
+    });
+    expect(screen.getByText(/暫停失敗/)).toHaveTextContent(
+      '正式環境的通知「甲」'
+    );
+  });
+
+  it('關閉過橫幅後，再次停下仍會顯示', async () => {
+    mocked.sendNext.mockResolvedValue(fail('Unauthorized') as never);
+    render(<MailManager />);
+    await act(async () => {});
+    await start(ID, '甲');
+    click('關閉');
+    expect(screen.queryByRole('group', { name: '寄送已停下' })).toBeNull();
+    mocked.sendNext.mockReturnValueOnce(
+      new Promise((resolve) =>
+        setTimeout(() => resolve(fail('Unauthorized') as never), 0)
+      ) as never
+    );
+    await start(ID, '甲');
+    expect(
+      await screen.findByRole('group', { name: '寄送已停下' })
+    ).toBeInTheDocument();
+  });
+});
+
+describe('操作列與確認句', () => {
+  it.each([
+    ['cancelled', 2],
+    ['done', 0],
+  ] as const)('%s 且沒有可做的事時整列不顯示', async (status, failed) => {
+    await openProgress({ status, counts: counts({ failed }) });
+    for (const name of ['繼續寄送', '暫停', '取消寄送', /重試失敗/]) {
+      expect(screen.queryByRole('button', { name })).toBeNull();
+    }
+  });
+
+  it.each([
+    [
+      3,
+      0,
+      45,
+      false,
+      '待寄 3 封。今日剩餘額度 45 封，超過的之後再寄。確定嗎？',
+    ],
+    [
+      3,
+      2,
+      null,
+      false,
+      '待寄 3 封，另有 2 封結果未確認，會再確認一次。受每日額度限制，超過的之後再寄。確定嗎？',
+    ],
+    [
+      0,
+      2,
+      0,
+      false,
+      '有 2 封結果未確認，會再確認一次。今日剩餘額度 0 封，超過的之後再寄。確定嗎？',
+    ],
+    [0, 0, 45, true, '沒有待寄的信，繼續後這封通知會直接結束，確定嗎？'],
+    [
+      1,
+      0,
+      45,
+      true,
+      '待寄 1 封。今日剩餘額度 45 封，超過的之後再寄。只寄給白名單內的信箱。確定嗎？',
+    ],
+  ])(
+    '確認句：待寄 %i、未確認 %i',
+    (queued, unconfirmed, remaining, testEnv, text) => {
+      expect(resumeQuestion({ queued, unconfirmed, remaining, testEnv })).toBe(
+        text
+      );
+    }
+  );
+
+  it('跨日後不沿用先前的剩餘額度', () => {
+    const quota = { day: '2027-01-02', remaining: 0 };
+    expect(todayRemaining(quota, new Date('2027-01-02T23:59:59Z'))).toBe(0);
+    expect(todayRemaining(quota, new Date('2027-01-03T00:00:00Z'))).toBeNull();
+    expect(todayRemaining(undefined)).toBeNull();
+  });
+
+  it('確認句使用總覽已讀到的剩餘額度', async () => {
+    await openProgress({ status: 'sending', counts: counts({ queued: 3 }) });
+    click('繼續寄送');
+    expect(button('返回')).toHaveAccessibleDescription(/今日剩餘額度 45 封/);
+  });
+
+  it('解除名單旁說明寄信服務的封鎖名單要另外移除', async () => {
+    render(<MailManager />);
+    await act(async () => {});
+    fireEvent.click(screen.getByRole('tab', { name: '不再寄送' }));
+    expect(screen.getByText(/Resend/)).toHaveTextContent('只會清除本站的名單');
+  });
+});
+
+describe('進度頁的排程說明', () => {
+  it.each(['budget', 'provider_quota'] as const)(
+    '%s 暫停：正式環境說明會自動續寄',
+    async (pauseReason) => {
+      await openProgress({ pauseReason, counts: counts({ queued: 3 }) });
+      expect(
+        screen.getByText(/每日排程會自動續寄，不想寄要按暫停。/)
+      ).toBeInTheDocument();
+      expect(screen.queryByText(/沒有暫停的話/)).toBeNull();
+    }
+  );
+
+  it('測試環境不提排程', async () => {
+    env.target = TEST;
+    await openProgress({ pauseReason: 'budget' });
+    expect(screen.queryByText(/每日排程/)).toBeNull();
+  });
+});
+
+describe('回覆到達時環境已經切換', () => {
+  const held = (mock: { mockReturnValue: (value: never) => unknown }) => {
+    let resolve: (value: unknown) => void = () => {};
+    mock.mockReturnValue(new Promise((done) => (resolve = done)) as never);
+    return (value: unknown) => act(async () => resolve(value));
+  };
+  const switchAndStartOther = async () => {
+    env.target = TEST;
+    await act(async () => {
+      fireEvent(window, new Event('focus'));
+    });
+    mocked.sendNext.mockReturnValue(new Promise(() => {}) as never);
+    act(() => {
+      startSending('other', TEST, '乙');
+    });
+    await act(async () => {});
+  };
+  const expectStayed = () => {
+    // 新環境那封照寄，不在新環境開原環境那封的進度頁
+    expect(getRunnerState().campaignId).toBe('other');
+    expect(getRunnerState().phase).toBe('running');
+    expect(screen.queryByRole('heading', { name: '寄送進度' })).toBeNull();
+    const note = screen.getByText(/切換環境時，/);
+    expect(note).toHaveTextContent('正式環境的通知');
+    expect(note).toHaveTextContent('要切回正式環境處理');
+    expect(mocked.sendNext).toHaveBeenCalledTimes(1);
+  };
+
+  it('確認寄出', async () => {
+    const release = held(mocked.confirmCampaign);
+    await openDraft();
+    click('確認寄出…');
+    fireEvent.click(await screen.findByRole('button', { name: '寄給 12 人' }));
+    await switchAndStartOther();
+    await release(ok({ campaign: summary() }));
+    expectStayed();
+  });
+
+  it('繼續寄送', async () => {
+    const release = held(mocked.resumeCampaign);
+    await openProgress({
+      pauseReason: 'manual',
+      counts: counts({ queued: 3 }),
+    });
+    resumeSending();
+    await switchAndStartOther();
+    await release(ok({ campaign: summary() }));
+    expectStayed();
+  });
+
+  it('重試', async () => {
+    const release = held(mocked.retryCampaign);
+    await openProgress({ status: 'done', counts: counts({ failed: 1 }) });
+    click('重試失敗的 1 封');
+    click('確定重試');
+    await switchAndStartOther();
+    await release(ok({ queued: 1, campaign: summary({ status: 'sending' }) }));
+    expectStayed();
+  });
+
+  it('本頁還沒發現切換時，也不在新環境開跑或跳頁', async () => {
+    const release = held(mocked.confirmCampaign);
+    await openDraft();
+    click('確認寄出…');
+    fireEvent.click(await screen.findByRole('button', { name: '寄給 12 人' }));
+    env.target = TEST;
+    await release(ok({ campaign: summary() }));
+    expect(mocked.sendNext).not.toHaveBeenCalled();
+    expect(screen.getByText('目標：測試環境')).toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: '寄送進度' })).toBeNull();
+    expect(screen.getByText(/切換環境時，/)).toHaveTextContent(
+      '本頁沒有接著寄'
+    );
+  });
+
+  it('同一封的提示只更新不新增', async () => {
+    mocked.sendNext.mockReturnValue(new Promise(() => {}) as never);
+    render(<MailManager />);
+    await act(async () => {});
+    for (const subject of ['甲', '甲改']) {
+      env.target = { base: BASE, label: '正式環境' };
+      await act(async () => {
+        fireEvent(window, new Event('focus'));
+      });
+      act(() => {
+        startSending(ID, ORIGIN, subject);
+      });
+      env.target = TEST;
+      await act(async () => {
+        fireEvent(window, new Event('focus'));
+      });
+    }
+    expect(screen.getByText(/切換環境時，/)).toHaveTextContent('甲改');
+  });
+});
+
+describe('暫停結果', () => {
+  const quotaStopped = async () => {
+    mocked.sendNext.mockResolvedValue(
+      report('budget', { status: 'paused', pauseReason: 'budget' })
+    );
+    await openProgress({ status: 'sending', counts: counts({ queued: 3 }) });
+    resumeSending();
+    return screen.findByRole('group', { name: '寄送已停下' });
+  };
+  const bannerPause = async () => {
+    await act(async () => fireEvent.click(button('暫停寄送')));
+  };
+
+  it('額度停下後暫停失敗，提示與按鈕留著', async () => {
+    await quotaStopped();
+    mocked.pauseCampaign.mockResolvedValue(fail('TypeError: x'));
+    await bannerPause();
+    const result = screen.getByRole('group', { name: '暫停結果' });
+    expect(result).toHaveTextContent('暫停沒有成功');
+    expect(result).toHaveTextContent('每日排程仍會續寄，請再試一次');
+    expect(result).not.toHaveTextContent('可能仍在寄送');
+    expect(
+      screen.getByRole('group', { name: '寄送已停下' })
+    ).toBeInTheDocument();
+    expect(button('暫停寄送')).toBeEnabled();
+  });
+
+  it('暫停成功後有回饋並可關閉', async () => {
+    await quotaStopped();
+    await bannerPause();
+    const result = screen.getByRole('group', { name: '暫停結果' });
+    expect(result).toHaveTextContent('已暫停。每日排程不會續寄這一封。');
+    expect(screen.queryByRole('group', { name: '寄送已停下' })).toBeNull();
+    click('關閉訊息');
+    expect(screen.queryByRole('group', { name: '暫停結果' })).toBeNull();
+  });
+
+  it('測試環境的成功回饋不提排程', async () => {
+    env.target = TEST;
+    mocked.sendNext.mockReturnValue(new Promise(() => {}) as never);
+    await openProgress({ status: 'sending' });
+    resumeSending();
+    await bannerPause();
+    expect(
+      screen.getByRole('group', { name: '暫停結果' })
+    ).not.toHaveTextContent('排程');
+  });
+
+  it.each([
+    ['從進度頁暫停成功', () => click('暫停')],
+    ['重讀發現已暫停', () => click('重新讀取')],
+  ])('%s後清掉先前的失敗訊息', async (_name, settle) => {
+    mocked.sendNext.mockReturnValue(new Promise(() => {}) as never);
+    mocked.pauseCampaign.mockResolvedValueOnce(fail('TypeError: x'));
+    await openProgress({ status: 'sending', counts: counts({ queued: 3 }) });
+    resumeSending();
+    await bannerPause();
+    await waitFor(() => expect(button('暫停')).toBeEnabled());
+    expect(screen.getByText(/暫停失敗/)).toBeInTheDocument();
+    mocked.fetchCampaign.mockResolvedValue(
+      ok(detail({ status: 'paused', pauseReason: 'manual' }))
+    );
+    await act(async () => {
+      settle();
+    });
+    expect(screen.queryByText(/暫停失敗/)).toBeNull();
+  });
+});
+
+describe('暫停失敗訊息的其他情況', () => {
+  it('清單重讀發現已暫停後清掉', async () => {
+    mocked.sendNext.mockReturnValue(new Promise(() => {}) as never);
+    mocked.pauseCampaign.mockResolvedValueOnce(fail('TypeError: x'));
+    render(<MailManager />);
+    await act(async () => {});
+    mocked.fetchCampaigns.mockResolvedValue(
+      ok({ campaigns: [summary({ status: 'sending' })] })
+    );
+    act(() => {
+      startSending(ID, ORIGIN, '甲');
+    });
+    await act(async () => click('暫停寄送'));
+    await act(async () => click('重新讀取'));
+    expect(screen.getByText(/暫停失敗/)).toBeInTheDocument();
+    mocked.fetchCampaigns.mockResolvedValue(
+      ok({
+        campaigns: [summary({ status: 'paused', pauseReason: 'manual' })],
+      })
+    );
+    await act(async () => click('重新讀取'));
+    expect(screen.queryByText(/暫停失敗/)).toBeNull();
+  });
+
+  it('進度頁暫停額度停下的信失敗時，說明排程仍會續寄', async () => {
+    mocked.pauseCampaign.mockResolvedValue(fail('TypeError: x'));
+    await openProgress({
+      pauseReason: 'budget',
+      counts: counts({ queued: 3 }),
+    });
+    await act(async () => click('暫停'));
+    const note = screen.getByText(/暫停沒有成功/);
+    expect(note).toHaveTextContent('每日排程仍會續寄，請再試一次');
+    expect(note).not.toHaveTextContent('可能仍在寄送');
+  });
+});
+
+describe('終態的操作列', () => {
+  it('確認區開著時整列消失，焦點移到標題', async () => {
+    await openProgress({ pauseReason: 'manual' });
+    click('取消寄送');
+    mocked.fetchCampaign.mockResolvedValue(ok(detail({ status: 'done' })));
+    await act(async () => {
+      click('重新讀取');
+    });
+    expect(screen.queryByRole('button', { name: '取消寄送' })).toBeNull();
+    expect(screen.getByRole('heading', { name: '寄送進度' })).toHaveFocus();
+  });
+
+  it('操作還沒完成時不收掉操作列', async () => {
+    mocked.cancelCampaign.mockReturnValue(new Promise(() => {}) as never);
+    await openProgress({ pauseReason: 'manual' });
+    click('取消寄送');
+    click('確定取消');
+    mocked.fetchCampaign.mockResolvedValue(ok(detail({ status: 'cancelled' })));
+    await act(async () => touchRunner());
+    expect(screen.getByText('已取消')).toBeInTheDocument();
+    expect(button('取消寄送')).toBeDisabled();
   });
 });

@@ -9,7 +9,7 @@ import {
   type CampaignDetail,
   type MailOverview,
 } from './mailApi';
-import { flagLabels } from './mailLogic';
+import { flagLabels, isKnownError } from './mailLogic';
 import { ErrorNote, useConfirmFocus, type MailEnv } from './mailShared';
 import {
   getRunnerState,
@@ -50,7 +50,7 @@ export default function DraftSend({
   /** 草稿在別處被改過，重新預覽前不能確認 */
   const [outdated, setOutdated] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { report, guard, target, refreshOverview } = env;
+  const { report, guard, arrived, target, refreshOverview } = env;
   const mailReady = !env.blocked;
   const summaryId = useId();
   const { trigger, back } = useConfirmFocus(!!review);
@@ -136,17 +136,28 @@ export default function DraftSend({
     if (!detail || !review || !guard()) return;
     setBusy('confirm');
     setError(null);
-    const res = await confirmCampaign(detail.id, review.detail.updatedAt);
+    const id = detail.id;
+    const { subject, updatedAt } = review.detail;
+    const res = await confirmCampaign(id, updatedAt);
+    // 回覆到達時可能已經切到另一個環境
+    const stillHere = () =>
+      arrived(target, {
+        id,
+        subject,
+        state: res.ok ? 'accepted' : isKnownError(res.error) ? null : 'maybe',
+      });
+    if (!stillHere()) return;
     if (res.ok) {
-      startSending(detail.id, target.base, review.detail.subject);
-      onLeft(detail.id);
+      startSending(id, target, subject);
+      onLeft(id);
       return;
     }
     const stale = res.error === 'stale_draft';
     if (stale) setOutdated(true);
     else setError(`確認寄出失敗。${report(res)}`);
     // 回覆失敗不代表沒寫入，以伺服器的現況為準
-    const now = await fetchCampaign(detail.id);
+    const now = await fetchCampaign(id);
+    if (!stillHere()) return;
     setBusy(null);
     setReview(null);
     if (!now.data) return;
@@ -154,10 +165,10 @@ export default function DraftSend({
       const later =
         target.label === '正式環境' ? '正式環境的每日排程之後也會寄出。' : '';
       onLeft(
-        detail.id,
+        id,
         `這封通知已經確認寄出，但目前沒有在逐批寄送，要按「繼續寄送」才會接著寄。${later}`
       );
-    } else if (now.data.status !== 'draft') onLeft(detail.id);
+    } else if (now.data.status !== 'draft') onLeft(id);
     else if (stale) reloadStale(now.data);
   };
 

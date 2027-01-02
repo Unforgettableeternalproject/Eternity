@@ -143,9 +143,9 @@
   background: var(--bg-soft);
 }
 
-/* 靠左排列：某一顆出現或消失時，前面的按鈕不移位 */
+/* 靠上對齊：某一顆展開確認區時，旁邊的按鈕不上下移動 */
 .mail .mail-actions {
-  justify-content: flex-start;
+  align-items: flex-start;
 }
 
 /* 窄螢幕是整頁捲動，這一層不可自成捲動容器，否則提示黏不住 */

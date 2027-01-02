@@ -76,9 +76,76 @@ const FIELD_TEXT: Record<string, string> = {
 export const scheduleNote = (label: string) =>
   label === '正式環境' ? '正式環境的每日排程可能續寄。' : '';
 
+/** 額度用完而暫停的信，正式環境的每日排程會自己續寄 */
+export const cronResumes = (
+  status: CampaignStatus | undefined,
+  pauseReason: PauseReason | null | undefined,
+  label: string | undefined
+) =>
+  label === '正式環境' &&
+  status === 'paused' &&
+  isQuotaPause(pauseReason ?? null);
+
+export const CRON_NOTE = '每日排程會自動續寄，不想寄要按暫停。';
+
+/** 按下時是等排程續寄的暫停，請求沒成功 */
+export const CRON_PAUSE_FAILED_NOTE =
+  '正式環境的每日排程仍會續寄，請再試一次。';
+
+/** 伺服器端已經不會再寄；額度暫停仍會由排程續寄，不算 */
+export const isSettled = ({
+  status,
+  pauseReason,
+}: {
+  status: CampaignStatus;
+  pauseReason: PauseReason | null;
+}) =>
+  status === 'done' ||
+  status === 'cancelled' ||
+  (status === 'paused' && !isQuotaPause(pauseReason));
+
 /** 暫停請求的回應可能遺失，不能斷定伺服器端的狀態 */
 export const pauseFailedNote = (label: string) =>
   `可能仍在寄送，請重新讀取確認。${scheduleNote(label)}`;
+
+/** 額度以 UTC 日計，跨日後先前讀到的剩餘數字不再成立 */
+export const todayRemaining = (
+  quota: { day: string; remaining: number } | undefined,
+  now = new Date()
+) => (quota?.day === now.toISOString().slice(0, 10) ? quota.remaining : null);
+
+/** 「繼續寄送」的確認句 */
+export function resumeQuestion({
+  queued,
+  unconfirmed,
+  remaining,
+  testEnv,
+}: {
+  queued: number;
+  /** 送出中、結果還沒確認的封數 */
+  unconfirmed: number;
+  /** 今日剩餘額度；還沒讀到時為 null */
+  remaining: number | null;
+  testEnv: boolean;
+}): string {
+  if (queued === 0 && unconfirmed === 0) {
+    return '沒有待寄的信，繼續後這封通知會直接結束，確定嗎？';
+  }
+  const mails =
+    queued === 0
+      ? `有 ${unconfirmed} 封結果未確認，會再確認一次。`
+      : `待寄 ${queued} 封${
+          unconfirmed > 0
+            ? `，另有 ${unconfirmed} 封結果未確認，會再確認一次`
+            : ''
+        }。`;
+  const quota =
+    remaining === null
+      ? '受每日額度限制，超過的之後再寄。'
+      : `今日剩餘額度 ${remaining} 封，超過的之後再寄。`;
+  const allow = testEnv ? '只寄給白名單內的信箱。' : '';
+  return `${mails}${quota}${allow}確定嗎？`;
+}
 
 export const isKnownError = (code: string | undefined) =>
   !!code && code in ERROR_TEXT;

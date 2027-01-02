@@ -21,11 +21,14 @@ import { errorText, scheduleNote } from './mailLogic';
 import type { MailEnv } from './mailShared';
 import {
   getRunnerState,
+  campaignKey,
+  cronWillResume,
   isSending,
   mayStillSend,
   stopSending,
   subscribeRunner,
   TARGET_CHANGED,
+  type RunnerState,
 } from './sendRunner';
 import '../visibility/Visibility.css';
 import './Mail.css';
@@ -41,14 +44,60 @@ type View =
   | { kind: 'draft'; id: string | null }
   | { kind: 'progress'; id: string; note?: string };
 
-/** 切換環境時還在寄的那一封 */
+/** 切換環境時還沒了結的一封信，內容是切換當下的事實 */
 interface LeftBehind {
+  key: string;
   base: string;
   label: string;
   subject: string;
-  /** 本頁停下前正在寄送，不是推測 */
-  sure: boolean;
+  /**
+   * sending：正在寄送；accepted：伺服器已接受但本頁沒有接著寄；
+   * maybe：伺服器端可能仍在寄；cron：等排程續寄
+   */
+  state: 'sending' | 'accepted' | 'maybe' | 'cron';
 }
+
+function leftBehindOf(run: RunnerState): LeftBehind | null {
+  if (!run.origin || !run.campaignId) return null;
+  const state =
+    isSending(run) || run.error === TARGET_CHANGED
+      ? 'sending'
+      : run.phase !== 'stopped'
+        ? null
+        : cronWillResume(run)
+          ? 'cron'
+          : mayStillSend(run)
+            ? 'maybe'
+            : null;
+  if (!state) return null;
+  return {
+    key: campaignKey(run.origin.base, run.campaignId),
+    base: run.origin.base,
+    label: run.origin.label,
+    subject: run.campaign?.subject ?? run.subject,
+    state,
+  };
+}
+
+function leftBehindText(item: LeftBehind, currentBase: string) {
+  const here = item.base === currentBase;
+  const how = here ? '從清單開啟它按「暫停」' : `切回${item.label}按「暫停」`;
+  const head = `切換環境時，${item.label}的通知「${item.subject}」`;
+  if (item.state === 'cron') {
+    return `${head}因額度用完暫停。每日排程會自動續寄，不想寄要${how}。`;
+  }
+  if (item.state === 'accepted') {
+    const where = here ? '可以從清單開啟它處理' : `要切回${item.label}處理`;
+    return `${head}已確認寄出或繼續，目前是寄送狀態，本頁沒有接著寄。${where}。${scheduleNote(item.label)}`;
+  }
+  const status = item.state === 'sending' ? '正在寄送中' : '可能仍在寄送狀態';
+  return `${head}${status}。要暫停請${how}。${scheduleNote(item.label)}`;
+}
+
+const addLeft = (list: LeftBehind[], left: LeftBehind) => [
+  ...list.filter((item) => item.key !== left.key),
+  left,
+];
 
 export default function MailManager() {
   const [tab, setTab] = useState<string>(TABS[0].id);
@@ -64,7 +113,7 @@ export default function MailManager() {
   const [notConfigured, setNotConfigured] = useState(false);
   const [authLost, setAuthLost] = useState(false);
   const [notice, setNotice] = useState('');
-  const [leftBehind, setLeftBehind] = useState<LeftBehind | null>(null);
+  const [leftBehind, setLeftBehind] = useState<LeftBehind[]>([]);
   const targetRef = useRef(target);
   const runner = useSyncExternalStore(
     subscribeRunner,
@@ -110,17 +159,10 @@ export default function MailManager() {
 
   const switchTarget = useCallback(
     (message: string) => {
-      // 停止與重讀會清掉寄送狀態和原環境，要先記下
-      const run = getRunnerState();
-      const from = targetRef.current;
-      const sure = isSending(run) || run.error === TARGET_CHANGED;
-      if (sure || (run.phase === 'stopped' && mayStillSend(run))) {
-        setLeftBehind({
-          base: from.base,
-          label: from.label,
-          subject: run.campaign?.subject ?? run.subject,
-          sure,
-        });
+      // 停止會清掉寄送狀態，要先記下；環境取自發起當下
+      const left = leftBehindOf(getRunnerState());
+      if (left) {
+        setLeftBehind((list) => addLeft(list, left));
       }
       stopSending();
       reload();
@@ -134,6 +176,28 @@ export default function MailManager() {
     switchTarget('目標環境已經切換，沒有送出任何變更。已重新讀取。');
     return false;
   }, [switchTarget]);
+
+  const arrived = useCallback<MailEnv['arrived']>(
+    (origin, { id, subject, state }) => {
+      if (currentTarget().base === origin.base) return true;
+      if (state) {
+        const left = {
+          key: campaignKey(origin.base, id),
+          base: origin.base,
+          label: origin.label,
+          subject,
+          state,
+        };
+        setLeftBehind((list) => addLeft(list, left));
+      }
+      // 本頁還停在原環境時才需要重讀；已經換過的話，新環境的寄送不受影響
+      if (currentTarget().base !== targetRef.current.base) {
+        switchTarget('目標環境已經切換，畫面已重新讀取。');
+      }
+      return false;
+    },
+    [switchTarget]
+  );
 
   /** 重讀設定狀態，不重掛內容，未儲存的草稿保留 */
   const recheck = () => {
@@ -198,6 +262,7 @@ export default function MailManager() {
           ? null
           : '尚未取得寄信狀態，暫時無法寄送。',
     guard,
+    arrived,
     report,
     refreshOverview,
   };
@@ -225,25 +290,22 @@ export default function MailManager() {
             </button>
           </div>
         )}
-        {leftBehind && (
-          <div className="vis-error vis-toolbar">
-            <span>
-              {leftBehind.label}的通知「{leftBehind.subject}」
-              {leftBehind.sure ? '仍在' : '可能仍在'}寄送狀態
-              {leftBehind.base === target.base
-                ? '，可以從清單開啟它按「暫停」。'
-                : `，要切回${leftBehind.label}才能暫停。`}
-              {scheduleNote(leftBehind.label)}
-            </span>
+        {leftBehind.map((item) => (
+          <div key={item.key} className="vis-error vis-toolbar">
+            <span>{leftBehindText(item, target.base)}</span>
             <button
               type="button"
               className="vis-btn"
-              onClick={() => setLeftBehind(null)}
+              onClick={() =>
+                setLeftBehind((list) =>
+                  list.filter((other) => other.key !== item.key)
+                )
+              }
             >
               關閉提示
             </button>
           </div>
-        )}
+        ))}
         {authLost && (
           <div className="vis-error">
             登入已失效。請另開分頁到{' '}

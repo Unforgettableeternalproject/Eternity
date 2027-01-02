@@ -12,6 +12,7 @@ import {
   type SendReport,
 } from './mailApi';
 import {
+  cronResumes,
   errorText,
   isKnownError,
   OUTCOME_ACTION,
@@ -19,7 +20,14 @@ import {
   RETRY_DELAYS_MS,
 } from './mailLogic';
 
+/** 發起寄送當下的環境；之後切換環境也不會改變 */
+export interface Origin {
+  base: string;
+  label: string;
+}
+
 export interface RunnerState {
+  origin: Origin | null;
   campaignId: string | null;
   /** 開始寄送時的主旨，第一批回覆前的提示用 */
   subject: string;
@@ -34,6 +42,7 @@ export interface RunnerState {
 }
 
 const IDLE: RunnerState = {
+  origin: null,
   campaignId: null,
   subject: '',
   phase: 'idle',
@@ -152,18 +161,39 @@ export const mayStillSend = (s: RunnerState) =>
   s.error !== 'campaign_cancelled' &&
   (!s.campaign || s.campaign.status === 'sending');
 
+export const cronWillResume = (s: RunnerState) =>
+  cronResumes(s.campaign?.status, s.campaign?.pauseReason, s.origin?.label);
+
+export const campaignKey = (base: string, id: string) => `${base}|${id}`;
+
+const settledListeners = new Set<(key: string) => void>();
+
+/** 伺服器確認某一封已經不在寄送，先前的暫停失敗訊息可以收掉 */
+export const markSettled = (base: string, id: string) =>
+  settledListeners.forEach((listener) => listener(campaignKey(base, id)));
+
+export function subscribeSettled(listener: (key: string) => void) {
+  settledListeners.add(listener);
+  return () => void settledListeners.delete(listener);
+}
+
 /** 開始逐批寄送；已有另一封在寄送時回 false */
-export function startSending(id: string, base: string, subject = ''): boolean {
+export function startSending(
+  id: string,
+  origin: Origin,
+  subject = ''
+): boolean {
   if (isSending()) return state.campaignId === id;
   generation += 1;
   set({
     ...IDLE,
     campaignId: id,
+    origin: { base: origin.base, label: origin.label },
     subject,
     phase: 'running',
     revision: state.revision,
   });
-  void loop(generation, id, base);
+  void loop(generation, id, origin.base);
   return true;
 }
 

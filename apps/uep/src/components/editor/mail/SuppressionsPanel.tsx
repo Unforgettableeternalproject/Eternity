@@ -80,6 +80,9 @@ export default function SuppressionsPanel({ env }: { env: MailEnv }) {
           解除
         </button>
       </form>
+      <p className="vis-muted">
+        解除只會清除本站的名單。如果這個信箱在寄信服務（Resend）的封鎖名單上，要另外到那邊移除，否則信仍然寄不到。
+      </p>
       <p className="vis-muted" role="status">
         {result}
       </p>

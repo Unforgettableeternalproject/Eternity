@@ -2,8 +2,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { fetchCampaigns, type CampaignSummary } from './mailApi';
-import { formatTime, PAUSE_LABEL, STATUS_LABEL } from './mailLogic';
+import { formatTime, isSettled, PAUSE_LABEL, STATUS_LABEL } from './mailLogic';
 import { ErrorNote, type MailEnv } from './mailShared';
+import { markSettled } from './sendRunner';
 
 export default function CampaignList({
   env,
@@ -19,7 +20,7 @@ export default function CampaignList({
 }) {
   const [campaigns, setCampaigns] = useState<CampaignSummary[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const { report } = env;
+  const { report, target } = env;
 
   /** 只有最後一次讀取可以更新畫面 */
   const loadSeq = useRef(0);
@@ -29,9 +30,15 @@ export default function CampaignList({
     setError(null);
     const res = await fetchCampaigns();
     if (seq !== loadSeq.current) return;
-    if (res.ok && res.data) setCampaigns(res.data.campaigns);
-    else setError(`讀取清單失敗。${report(res)}`);
-  }, [report]);
+    if (!res.ok || !res.data) {
+      setError(`讀取清單失敗。${report(res)}`);
+      return;
+    }
+    setCampaigns(res.data.campaigns);
+    res.data.campaigns
+      .filter(isSettled)
+      .forEach((c) => markSettled(target.base, c.id));
+  }, [report, target.base]);
 
   useEffect(() => {
     void load();

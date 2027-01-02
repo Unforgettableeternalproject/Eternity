@@ -12,6 +12,18 @@ export interface MailEnv {
   blocked: string | null;
   /** 送出寫入前確認目標環境沒有被切換；切換了就重讀並回 false */
   guard: () => boolean;
+  /**
+   * 請求回來時確認仍在發起的環境。已經切換就回 false，呼叫端不可在新環境
+   * 接著寄或跳頁；left.state 不是 null 時登記一則原環境的提示。
+   */
+  arrived: (
+    origin: TargetEnv,
+    left: {
+      id: string;
+      subject: string;
+      state: 'accepted' | 'maybe' | 'cron' | null;
+    }
+  ) => boolean;
   /** 記下需要整頁提示的錯誤，回傳中文說明 */
   report: (res: MailResult<unknown>) => string;
   refreshOverview: () => Promise<MailOverview | null>;
