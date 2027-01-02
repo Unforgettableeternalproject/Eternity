@@ -1,0 +1,163 @@
+.lv {
+  max-width: 900px;
+  margin: 0 auto;
+  font-family: var(--font-sans);
+  color: var(--ink);
+}
+
+.lv-title {
+  font-family: var(--font-display);
+  font-size: 28px;
+  color: var(--ink-title);
+  margin: 0 0 8px;
+}
+
+.lv-note,
+.lv-muted {
+  font-family: var(--font-serif-tc);
+  font-size: 13px;
+  line-height: 1.8;
+  color: var(--ink-mute);
+}
+
+.lv-card {
+  margin-top: 20px;
+  padding: 20px 24px;
+  border: 1px solid var(--hairline);
+  background: var(--bg-card);
+}
+
+.lv-card-title {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  letter-spacing: 0.22em;
+  color: var(--ink-mute);
+  margin: 0 0 12px;
+}
+
+.lv-state {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  margin: 0;
+}
+
+.lv-state dt {
+  font-size: 11px;
+  color: var(--ink-mute);
+}
+
+.lv-state dd {
+  margin: 4px 0 0;
+  font-size: 16px;
+  color: var(--ink-title);
+}
+
+.lv-state dd.lv-locked {
+  color: crimson;
+  font-weight: 600;
+}
+
+.lv-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.lv-btn {
+  padding: 9px 16px;
+  border: 1px solid var(--hairline-strong);
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.lv-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lv-btn--danger {
+  border-color: crimson;
+  color: crimson;
+}
+
+.lv-confirm {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border: 1px dashed crimson;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.lv-confirm p {
+  margin: 0;
+}
+
+.lv-alert {
+  margin-top: 14px;
+  padding: 10px 14px;
+  border: 1px solid crimson;
+  font-size: 13px;
+  line-height: 1.8;
+}
+
+.lv-success {
+  font-size: 13px;
+  color: #5b9c7a;
+}
+
+.lv-log-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.lv-filter {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--ink-mute);
+}
+
+.lv-table-wrap {
+  overflow-x: auto;
+  margin-bottom: 12px;
+}
+
+.lv-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.lv-table th,
+.lv-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--hairline);
+  text-align: left;
+  vertical-align: top;
+}
+
+.lv-table th {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-mute);
+}
+
+.lv-long {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  text-decoration: underline dotted;
+  word-break: break-all;
+  cursor: pointer;
+}

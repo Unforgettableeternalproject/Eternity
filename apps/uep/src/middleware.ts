@@ -1,66 +1,10 @@
-/* eslint-disable no-undef */
 import { defineMiddleware } from 'astro:middleware';
 
+import { verifyJwt } from './lib/adminJwt';
 import { isTestModeOverrideValue, TEST_MODE_COOKIE_NAME } from './lib/apiBase';
 
 const JWT_COOKIE = 'uep-admin-jwt';
 const ACTIVE_COOKIE = 'uep-admin-active';
-
-// ===== JWT 驗證（與 Worker auth.ts 相同邏輯） =====
-
-interface JwtPayload {
-  sub: string;
-  role: string;
-  display_name: string;
-  iat: number;
-  exp: number;
-  jti: string;
-}
-
-function base64urlDecode(str: string): Uint8Array {
-  const padded = str.replace(/-/g, '+').replace(/_/g, '/');
-  const bin = atob(padded);
-  return Uint8Array.from(bin, (c) => c.charCodeAt(0));
-}
-
-async function verifyJwt(
-  token: string,
-  secret: string
-): Promise<JwtPayload | null> {
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-
-  const [header, body, sig] = parts;
-  const data = `${header}.${body}`;
-  const encoder = new TextEncoder();
-
-  try {
-    const key = await crypto.subtle.importKey(
-      'raw',
-      encoder.encode(secret),
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['verify']
-    );
-    const valid = await crypto.subtle.verify(
-      'HMAC',
-      key,
-      new Uint8Array(base64urlDecode(sig)) as unknown as ArrayBuffer,
-      encoder.encode(data)
-    );
-    if (!valid) return null;
-
-    const payload: JwtPayload = JSON.parse(
-      new TextDecoder().decode(base64urlDecode(body))
-    );
-
-    if (payload.exp && payload.exp < Date.now() / 1000) return null;
-
-    return payload;
-  } catch {
-    return null;
-  }
-}
 
 // ===== Middleware =====
 
