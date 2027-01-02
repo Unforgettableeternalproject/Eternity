@@ -49,7 +49,8 @@ describe('頁型判斷', () => {
   it('只有 history 的故事內文頁', () => {
     expect(isNarratablePage('history', 'section')).toBe(true);
     expect(isNarratablePage('history', 'arc')).toBe(true);
-    for (const type of ['zone', 'chapter', 'page', 'homepage']) {
+    expect(isNarratablePage('history', 'chapter')).toBe(true);
+    for (const type of ['zone', 'page', 'homepage']) {
       expect(isNarratablePage('history', type)).toBe(false);
     }
     expect(isNarratablePage('storage', 'section')).toBe(false);
@@ -81,6 +82,16 @@ describe('NarrationSection', () => {
     expect(downloadBlob).not.toHaveBeenCalled();
   });
 
+  it('超長句顯示警告但仍可匯出', () => {
+    const editor = makeEditor(
+      `<div data-role="uep">${'假'.repeat(5001)}</div>`
+    );
+    render(<NarrationSection editor={editor} pageId="history/fake" />);
+    expect(screen.getByRole('alert')).toHaveTextContent('超過單句上限');
+    fireEvent.click(screen.getByRole('button', { name: '匯出朗讀稿' }));
+    expect(downloadBlob).toHaveBeenCalledTimes(1);
+  });
+
   it('下載目前編輯器內容的朗讀稿', async () => {
     const editor = makeEditor('<p>原本的假句子。</p>');
     render(<NarrationSection editor={editor} pageId="history/fake/sect.1" />);
@@ -102,7 +113,7 @@ describe('NarrationSection', () => {
       pageId: 'history/fake/sect.1',
       units: [
         { i: 0, block: 0, text: '還沒儲存的假句子。' },
-        { i: 1, block: 1, text: '假台詞。' },
+        { i: 1, block: 1, text: '假台詞。', role: 'uep' },
       ],
     });
   });

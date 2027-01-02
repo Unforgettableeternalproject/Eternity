@@ -29,6 +29,8 @@ const SKIP_SELECTOR = [
   // 掃描線標記、回聲點、視覺線索、內嵌播放器等功能節點
   '[data-role]:not([data-role="uep"])',
   '.inline-audio-player',
+  // 讀者端在空內容頁顯示的佔位句
+  '.empty-notice',
 ].join(', ');
 
 const DIALOGUE_SELECTOR = '[data-role="uep"], .uep-voice';
@@ -55,7 +57,12 @@ export function normalizeSpacing(text: string): string {
   return text.replace(IGNORED_CHARS, ' ').trim();
 }
 
-/** 依文件順序收集有可朗讀文字的區塊；陣列索引即區塊序號 */
+/**
+ * 依文件順序收集有可朗讀文字的區塊；陣列索引即區塊序號。
+ *
+ * @param root 必須是內文容器（或解析內文 HTML 得到的 body）。頁首的標題
+ * 與說明文字不在略過規則內。
+ */
 export function collectNarratableBlocks(root: Node): NarratableBlock[] {
   const blocks: NarratableBlock[] = [];
   let current: NarratableBlock = { dialogue: false, parts: [] };

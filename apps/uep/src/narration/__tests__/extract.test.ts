@@ -55,6 +55,17 @@ describe('斷句', () => {
     ]);
   });
 
+  it('⋯ 也是句末標點', () => {
+    expect(splitSentences('第一個假句子⋯⋯第二個假句子⋯')).toEqual([
+      '第一個假句子⋯⋯',
+      '第二個假句子⋯',
+    ]);
+  });
+
+  it('半形驚嘆號與問號不斷句', () => {
+    expect(splitSentences('第一個假句子!第二個假句子?')).toHaveLength(1);
+  });
+
   it('換行（br）斷句', () => {
     expect(texts('<p>沒有標點的第一行<br>沒有標點的第二行</p>')).toEqual([
       '沒有標點的第一行',
@@ -113,6 +124,21 @@ describe('區塊與朗讀範圍', () => {
     expect(texts(html)).toEqual([
       '第一句假台詞。第二句假台詞！ 換行後的假台詞。',
     ]);
+  });
+
+  it('只有對話氣泡內的句子帶 role，氣泡內的巢狀段落也算', () => {
+    const units = extractScriptUnits(
+      '<p>氣泡外的假句子。</p>' +
+        '<div data-role="uep"><p>氣泡內的假段落。</p><p>另一個假段落。</p></div>' +
+        '<blockquote><div data-role="uep">引用裡的假台詞。</div><p>引用裡的假句子。</p></blockquote>'
+    );
+    expect(units.map((u) => u.role)).toEqual([
+      undefined,
+      'uep',
+      'uep',
+      undefined,
+    ]);
+    expect(units.filter((u) => 'role' in u)).toHaveLength(2);
   });
 
   it('實體字元解碼，全形與半形空白收斂', () => {

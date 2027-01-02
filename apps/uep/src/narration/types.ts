@@ -11,6 +11,8 @@ export interface ScriptUnit {
   /** 所屬區塊序號（0 起，只計有可朗讀文字的區塊） */
   block: number;
   text: string;
+  /** U.E.P 對話氣泡的句子才有；合成端可據此決定語氣 */
+  role?: 'uep';
 }
 
 /** 匯出的朗讀稿檔 */
@@ -51,8 +53,16 @@ export interface AlignmentResult {
   ranges: (TextRangeBoundary | null)[];
   matched: number;
   total: number;
-  /** 對到的句數／總句數；沒有句子時為 0 */
-  coverage: number;
-  /** 以去空白字數計的對到比率；沒有字時為 0 */
-  charCoverage: number;
+  /**
+   * 對照側：對到的句數／輸入句數；沒有句子時為 0。
+   * 反映音檔有多少句子還能標示，不反映畫面上有沒有沒唸到的內容。
+   */
+  manifestCoverage: number;
+  /** 對照側：對到的字數／輸入句子總字數（去空白）；沒有字時為 0 */
+  manifestCharCoverage: number;
+  /**
+   * 畫面側：對到的字數／畫面可朗讀文字總字數（去空白）；沒有字時為 0。
+   * 判斷聽完能否計進度時看這個值。
+   */
+  screenCoverage: number;
 }

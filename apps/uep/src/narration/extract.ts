@@ -24,6 +24,7 @@ export function extractScriptUnits(html: string): ScriptUnit[] {
         i: units.length,
         block: index,
         text: normalizeSpacing(sentence),
+        ...(block.dialogue ? { role: 'uep' as const } : {}),
       });
     }
   });

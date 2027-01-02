@@ -8,6 +8,7 @@ import {
   countScriptChars,
   extractScriptUnits,
 } from '../../narration/extract';
+import { findScriptLimitIssues } from '../../narration/manifest';
 import { Section } from './EditorInspector';
 import { downloadBlob } from './exportMarkdown';
 
@@ -45,6 +46,7 @@ export default function NarrationSection({
 
   const units = useMemo(() => extractScriptUnits(html), [html]);
   const chars = useMemo(() => countScriptChars(units), [units]);
+  const issues = useMemo(() => findScriptLimitIssues(units), [units]);
 
   const handleExport = () => {
     // 下載當下重新抽句，不沿用延遲更新的計數結果
@@ -65,6 +67,14 @@ export default function NarrationSection({
       <div className="ned-inspector-info">
         {units.length ? `${units.length} 句 · ${chars} 字` : '沒有可朗讀的內容'}
       </div>
+      {issues.length > 0 && (
+        <div className="ned-inspector-info" role="alert">
+          {issues.map((issue) => (
+            <div key={issue}>{issue}</div>
+          ))}
+          <div>仍可匯出，但合成回來的對照檔會被拒絕。</div>
+        </div>
+      )}
       <button
         type="button"
         className="ned-btn-ghost"

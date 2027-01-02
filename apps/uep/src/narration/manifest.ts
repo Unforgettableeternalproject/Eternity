@@ -5,6 +5,7 @@ import {
   type ManifestUnit,
   type NarrationManifest,
 } from './types';
+import { compactText } from './walker';
 
 export const MANIFEST_LIMITS = {
   /** JSON 原文長度上限（UTF-16 code unit） */
@@ -12,6 +13,7 @@ export const MANIFEST_LIMITS = {
   units: 5_000,
   textLength: 5_000,
   totalTextLength: 200_000,
+  blockIndex: 100_000,
   pageIdLength: 500,
   durationMs: 6 * 60 * 60 * 1000,
 } as const;
@@ -67,7 +69,7 @@ export function validateNarrationManifest(data: unknown): ManifestParseResult {
     const { text, startMs, endMs, block } = unit;
     if (
       typeof text !== 'string' ||
-      !text.trim() ||
+      !compactText(text) ||
       text.length > MANIFEST_LIMITS.textLength
     ) {
       return fail(`units[${i}].text 無效`);
@@ -82,7 +84,7 @@ export function validateNarrationManifest(data: unknown): ManifestParseResult {
     if (!isIntegerBetween(endMs, startMs, durationMs)) {
       return fail(`units[${i}].endMs 無效`);
     }
-    if (!isIntegerBetween(block, previousBlock, MANIFEST_LIMITS.rawLength)) {
+    if (!isIntegerBetween(block, previousBlock, MANIFEST_LIMITS.blockIndex)) {
       return fail(`units[${i}].block 無效`);
     }
     previousEnd = endMs;
@@ -99,6 +101,33 @@ export function validateNarrationManifest(data: unknown): ManifestParseResult {
       units: parsed,
     },
   };
+}
+
+/**
+ * 朗讀稿中超出對照檔上限的部分；有任何一項，合成回來的對照檔會被拒絕。
+ */
+export function findScriptLimitIssues(
+  units: readonly { text: string }[]
+): string[] {
+  const issues: string[] = [];
+  const overlong = units.flatMap((unit, i) =>
+    unit.text.length > MANIFEST_LIMITS.textLength ? [i + 1] : []
+  );
+  if (overlong.length) {
+    const listed = overlong.slice(0, 5).join('、');
+    const more = overlong.length > 5 ? '等' : '';
+    issues.push(
+      `${overlong.length} 句超過單句上限 ${MANIFEST_LIMITS.textLength} 字（第 ${listed} 句${more}）`
+    );
+  }
+  if (units.length > MANIFEST_LIMITS.units) {
+    issues.push(`句數超過上限 ${MANIFEST_LIMITS.units}`);
+  }
+  const total = units.reduce((sum, unit) => sum + unit.text.length, 0);
+  if (total > MANIFEST_LIMITS.totalTextLength) {
+    issues.push(`總字數超過上限 ${MANIFEST_LIMITS.totalTextLength}`);
+  }
+  return issues;
 }
 
 /** 從 JSON 原文解析並驗證 */

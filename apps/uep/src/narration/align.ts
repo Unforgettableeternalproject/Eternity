@@ -3,10 +3,10 @@
  *
  * 容器內可朗讀的文字去掉空白後接成一個字串，句子在其中定位：
  * 1. 句子清單與畫面上都只出現一次的句子作為錨點，取順序一致的最長序列
- * 2. 其餘句子只在相鄰錨點之間依序尋找
+ * 2. 其餘句子只在相鄰錨點之間，找保持順序且對到句數最多的配法
  *
- * 句子的起訖都必須落在斷句位置上，內容被改動的句子因此會回報找不到。
- * 只讀取 DOM，不做任何修改。
+ * 句子不跨區塊，起訖都必須落在斷句位置上，內容被改動的句子因此會回報
+ * 找不到。只讀取 DOM，不做任何修改。
  */
 
 /* global Text */
@@ -73,7 +73,12 @@ function findOccurrences(index: TextIndex, needle: string): number[] {
   if (!needle) return found;
   let at = index.text.indexOf(needle);
   while (at !== -1) {
-    if (index.boundaries.has(at) && index.boundaries.has(at + needle.length)) {
+    const end = at + needle.length;
+    if (
+      index.boundaries.has(at) &&
+      index.boundaries.has(end) &&
+      index.blocks[at] === index.blocks[end - 1]
+    ) {
       found.push(at);
     }
     at = index.text.indexOf(needle, at + 1);
@@ -108,6 +113,134 @@ function longestOrderedChain(anchors: Anchor[]): Anchor[] {
   return chain.reverse();
 }
 
+/** 重複句在一側期望位置附近最多考慮的候選數 */
+export const CANDIDATES_PER_SIDE = 64;
+
+/** 計分時一個配對的權重；必須大於所有位移量的總和 */
+const MATCH_WEIGHT = 1e12;
+
+/** 第一個不小於 value 的索引 */
+function lowerBound(sorted: readonly number[], value: number): number {
+  let low = 0;
+  let high = sorted.length;
+  while (low < high) {
+    const middle = (low + high) >> 1;
+    if (sorted[middle] < value) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+}
+
+interface Placement {
+  unit: number;
+  start: number;
+  end: number;
+  /** 從起點到這個配對的最佳累計分數 */
+  score: number;
+  previous: Placement | null;
+}
+
+/**
+ * 在 [from, to) 的句子與 [windowStart, windowEnd) 的畫面文字之間，找順序
+ * 一致、互不重疊且配對數最多的解。配對數相同時取位移總量最小者；位移量是
+ * 與「由區間開頭順排」或「由區間結尾倒排」兩種期望位置中較近者的距離。
+ *
+ * 以句子為序做加權遞增序列，用 Fenwick tree 查詢「結束位置不超過 p 的最佳
+ * 分數」。重複次數超過兩側上限總和的句子只取期望位置附近的候選，候選總數
+ * P 因此不超過 句數 × 4 × CANDIDATES_PER_SIDE，時間 O(P log 字數)。
+ */
+function alignGap(
+  needles: readonly string[],
+  occurrences: ReadonlyMap<string, number[]>,
+  from: number,
+  to: number,
+  windowStart: number,
+  windowEnd: number
+): Placement[] {
+  if (from >= to || windowStart >= windowEnd) return [];
+  const size = windowEnd - windowStart;
+  const tree: (Placement | null)[] = new Array(size + 1).fill(null);
+
+  const bestEndingBy = (position: number): Placement | null => {
+    let best: Placement | null = null;
+    for (let i = position - windowStart; i > 0; i -= i & -i) {
+      const node = tree[i];
+      if (node && (!best || node.score > best.score)) best = node;
+    }
+    return best;
+  };
+  const insert = (placement: Placement) => {
+    for (let i = placement.end - windowStart; i <= size; i += i & -i) {
+      const node = tree[i];
+      if (!node || placement.score > node.score) tree[i] = placement;
+    }
+  };
+
+  let remaining = 0;
+  for (let unit = from; unit < to; unit++) remaining += needles[unit].length;
+
+  let best: Placement | null = null;
+  let consumed = 0;
+  for (let unit = from; unit < to; unit++) {
+    const { length } = needles[unit];
+    const fromStart = windowStart + consumed;
+    const fromEnd = windowEnd - (remaining - consumed);
+    consumed += length;
+
+    const positions = occurrences.get(needles[unit])!;
+    const low = lowerBound(positions, windowStart);
+    const high = lowerBound(positions, windowEnd - length + 1);
+    const picked = new Set<number>();
+    const pick = (first: number, last: number) => {
+      for (let i = Math.max(low, first); i < Math.min(high, last); i++) {
+        picked.add(positions[i]);
+      }
+    };
+    if (high - low <= CANDIDATES_PER_SIDE * 4) {
+      pick(low, high);
+    } else {
+      for (const expected of [fromStart, fromEnd]) {
+        const at = Math.min(
+          Math.max(lowerBound(positions, expected), low),
+          high
+        );
+        pick(at - CANDIDATES_PER_SIDE, at + CANDIDATES_PER_SIDE);
+      }
+    }
+
+    const placements: Placement[] = [];
+    for (const start of picked) {
+      const previous = bestEndingBy(start);
+      const drift = Math.min(
+        Math.abs(start - fromStart),
+        Math.abs(start - fromEnd)
+      );
+      placements.push({
+        unit,
+        start,
+        end: start + length,
+        score: (previous?.score ?? 0) + MATCH_WEIGHT - drift,
+        previous,
+      });
+    }
+    // 同一句的候選全部算完才寫入，避免彼此串接
+    for (const placement of placements) {
+      insert(placement);
+      if (!best || placement.score > best.score) best = placement;
+    }
+  }
+
+  const chain: Placement[] = [];
+  for (let node = best; node; node = node.previous) chain.push(node);
+  return chain.reverse();
+}
+
+/**
+ * 把句子清單對回畫面。
+ *
+ * @param root 必須是內文容器本身。頁首的標題與說明文字不在略過規則內，
+ * 把更外層的節點當根會讓它們一起被視為可朗讀文字。
+ */
 export function alignSentences(
   root: Node,
   sentences: readonly { text: string }[]
@@ -140,14 +273,15 @@ export function alignSentences(
   let from = 0;
   let cursor = 0;
   const fillGap = (to: number, limit: number) => {
-    for (let unit = from; unit < to; unit++) {
-      const needle = needles[unit];
-      const at = occurrences
-        .get(needle)!
-        .find((p) => p >= cursor && p + needle.length <= limit);
-      if (at === undefined) continue;
-      starts[unit] = at;
-      cursor = at + needle.length;
+    for (const { unit, start } of alignGap(
+      needles,
+      occurrences,
+      from,
+      to,
+      cursor,
+      limit
+    )) {
+      starts[unit] = start;
     }
   };
   for (const anchor of longestOrderedChain(candidates)) {
@@ -181,7 +315,9 @@ export function alignSentences(
     ranges,
     matched,
     total: needles.length,
-    coverage: needles.length ? matched / needles.length : 0,
-    charCoverage: totalChars ? matchedChars / totalChars : 0,
+    manifestCoverage: needles.length ? matched / needles.length : 0,
+    manifestCharCoverage: totalChars ? matchedChars / totalChars : 0,
+    // 配對互不重疊，對到的字數即畫面上被涵蓋的字數
+    screenCoverage: index.text.length ? matchedChars / index.text.length : 0,
   };
 }

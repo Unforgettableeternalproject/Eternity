@@ -4,9 +4,10 @@ import React from 'react';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 
 import { normalizeEditorHtml } from '../../components/editor/editorExtensions';
+import { renderHistoryBlocks } from '../../components/history/renderHistoryBlocks';
 import renderInteractiveHtml from '../../components/ui/renderInteractiveHtml';
 import { createInitialState } from '../../progress/types';
-import { alignSentences } from '../align';
+import { alignSentences, CANDIDATES_PER_SIDE } from '../align';
 import { extractScriptUnits } from '../extract';
 import type { AlignmentResult } from '../types';
 import { collectNarratableBlocks, blockText, compactText } from '../walker';
@@ -90,8 +91,9 @@ describe('抽句與比對自洽', () => {
 
     const result = alignSentences(root, units);
     expect(result.matched).toBe(units.length);
-    expect(result.coverage).toBe(1);
-    expect(result.charCoverage).toBe(1);
+    expect(result.manifestCoverage).toBe(1);
+    expect(result.manifestCharCoverage).toBe(1);
+    expect(result.screenCoverage).toBe(1);
     units.forEach((unit, i) => {
       expect(compactText(rangeText(result, i)!)).toBe(compactText(unit.text));
       expect(result.ranges[i]!.block).toBe(unit.block);
@@ -117,7 +119,7 @@ describe('抽句與比對自洽', () => {
     expect(
       compactText(collectNarratableBlocks(root).map(blockText).join(''))
     ).toBe(units.map((u) => compactText(u.text)).join(''));
-    expect(alignSentences(root, units).coverage).toBe(1);
+    expect(alignSentences(root, units).manifestCoverage).toBe(1);
   });
 
   it('比對不改動 DOM', () => {
@@ -215,16 +217,179 @@ describe('內文改動後', () => {
       { text: '短的假句子。' },
       { text: '一個長很多但是對不到的假句子。' },
     ]);
-    expect(result).toMatchObject({ matched: 1, total: 2, coverage: 0.5 });
-    expect(result.charCoverage).toBeCloseTo(6 / 21);
+    expect(result).toMatchObject({
+      matched: 1,
+      total: 2,
+      manifestCoverage: 0.5,
+      screenCoverage: 1,
+    });
+    expect(result.manifestCharCoverage).toBeCloseTo(6 / 21);
   });
 
   it('沒有句子時覆蓋率為 0', () => {
     expect(alignSentences(mount('<p>假</p>'), [])).toMatchObject({
       total: 0,
-      coverage: 0,
-      charCoverage: 0,
+      manifestCoverage: 0,
+      manifestCharCoverage: 0,
+      screenCoverage: 0,
     });
+  });
+});
+
+/** 每個配對起點在畫面上的區塊序號；找不到為 null */
+const matchedBlocks = (result: AlignmentResult) =>
+  result.ranges.map((r) => r?.block ?? null);
+
+const paragraphs = (texts: readonly string[]) =>
+  texts.map((t) => `<p>${t}</p>`).join('');
+
+describe('畫面側覆蓋率', () => {
+  it('插入沒朗讀過的段落時下降，對照側不變', () => {
+    const before = ['甲段的假句子在這裡。', '乙段的假句子在這裡。'];
+    const units = extractScriptUnits(paragraphs(before));
+    const result = alignSentences(
+      mount(paragraphs([...before, '後來新增的假段落喔。'])),
+      units
+    );
+    expect(result.manifestCoverage).toBe(1);
+    expect(result.manifestCharCoverage).toBe(1);
+    expect(result.screenCoverage).toBeCloseTo(2 / 3);
+  });
+
+  it('佔位句不算可朗讀文字', () => {
+    const root = mount('<p class="empty-notice">這篇內容目前是空的。</p>');
+    expect(collectNarratableBlocks(root)).toEqual([]);
+  });
+});
+
+describe('句子不跨區塊', () => {
+  const units = [{ text: '甲段沒有句號乙段沒有句號' }];
+
+  it.each([
+    '<p>甲段沒有句號</p><h2>假標題</h2><p>乙段沒有句號</p>',
+    '<ul><li><p>甲段沒有句號</p></li><li><p>乙段沒有句號</p></li></ul>',
+  ])('%s', (html) => {
+    expect(alignSentences(mount(html), units).ranges).toEqual([null]);
+  });
+});
+
+describe('重複句對到正確的位置', () => {
+  const A = '甲的重複假句。';
+  const B = '乙的重複假句。';
+  const C = '丙的重複假句。';
+
+  it('只改第一個重複句，其餘留在原位', () => {
+    const units = extractScriptUnits(`<p>${[A, B, C, A, B, C].join('')}</p>`);
+    const root = mount(
+      `<p>${['甲被改掉的假句。', B, C, A, B, C].join('')}</p>`
+    );
+    const result = alignSentences(root, units);
+    expect(result.ranges[0]).toBeNull();
+    expect(result.ranges.slice(1).map((r) => r!.startOffset)).toEqual(
+      [1, 2, 3, 4, 5].map((n) => n * A.length + 1)
+    );
+  });
+
+  it('刪掉第一個重複句不會整串後移', () => {
+    const script = ['……', '好的。', '……', '好的。', '……', '好的。'];
+    const units = script.map((text) => ({ text }));
+    const result = alignSentences(mount(paragraphs(script.slice(1))), units);
+    expect(matchedBlocks(result)).toEqual([null, 0, 1, 2, 3, 4]);
+  });
+
+  it('中段插入時前後各自對齊', () => {
+    const units = [A, B, A, B].map((text) => ({ text }));
+    const result = alignSentences(
+      mount(paragraphs([A, B, A, B, A, B])),
+      units.slice(0, 4)
+    );
+    expect(result.matched).toBe(4);
+  });
+
+  it('配對數相同時取位移最小的位置', () => {
+    const head = '唯一的開頭假句。';
+    const tail = '唯一的結尾假句。';
+    const units = [head, A, tail].map((text) => ({ text }));
+    // 第二個重複句緊鄰結尾錨點，與原本的順序一致；第一個則前後都對不上
+    const result = alignSentences(
+      mount(paragraphs([head, B, A, C, A, tail])),
+      units
+    );
+    expect(matchedBlocks(result)).toEqual([0, 4, 5]);
+  });
+
+  it('重複出現的句子不當錨點', () => {
+    // 畫面前方多了一份後段的內容：若以第一次出現處定位，唯一句會被擠掉
+    const head = '唯一的開頭假句。';
+    const units = [head, A, B, C].map((text) => ({ text }));
+    const result = alignSentences(
+      mount(paragraphs([A, B, C, head, A, B, C])),
+      units
+    );
+    expect(matchedBlocks(result)).toEqual([3, 4, 5, 6]);
+  });
+
+  it('重複次數超過候選上限時仍對到正確位置', () => {
+    const count = CANDIDATES_PER_SIDE * 10;
+    const script = Array.from({ length: count }, () => '……');
+    const units = ['開頭唯一假句。', ...script, '結尾唯一假句。'].map(
+      (text) => ({ text })
+    );
+    const dom = units.map((u) => u.text);
+    dom.splice(1, 1, '被換掉的假句。');
+    const result = alignSentences(mount(paragraphs(dom)), units);
+    expect(result.matched).toBe(units.length - 1);
+    expect(result.ranges[1]).toBeNull();
+    expect(matchedBlocks(result).slice(2)).toEqual(
+      Array.from({ length: count }, (_, i) => i + 2)
+    );
+  });
+});
+
+describe('其他內文結構', () => {
+  const selfConsistent = (html: string) => {
+    const units = extractScriptUnits(html);
+    const root = mount(html);
+    const result = alignSentences(root, units);
+    expect(units.length).toBeGreaterThan(0);
+    expect(result.manifestCoverage).toBe(1);
+    expect(result.screenCoverage).toBe(1);
+    units.forEach((unit, i) => {
+      expect(compactText(rangeText(result, i)!)).toBe(compactText(unit.text));
+    });
+    return units;
+  };
+
+  it('連結、行內 code 與其他行內樣式', () => {
+    selfConsistent(
+      normalizeEditorHtml(
+        '<p><a href="https://example.com">假連結</a>與<code>假代號</code>的假句子。</p>' +
+          '<p><u>底線</u><s>刪除線</s><mark>螢光</mark><span style="color: #ff0000">顏色</span><span style="font-size: 20px">大字</span>的假句子。</p>' +
+          '<ol><li><p>有序假項目</p></li></ol>' +
+          '<p style="text-align: center">置中的假句子。</p>'
+      )
+    );
+  });
+
+  it('舊格式區塊', () => {
+    const html = renderHistoryBlocks(
+      [
+        { type: 'heading', content: '假標題', attrs: { level: 2 } },
+        { type: 'paragraph', content: '純文字段落 <假> & 符號。' },
+        { type: 'paragraph', content: '<strong>帶標記</strong>的段落。' },
+        { type: 'blockquote', content: '舊格式引用假句。' },
+        { type: 'code', content: 'fake()' },
+        { type: 'divider', content: '' },
+        { type: 'image', content: 'a.png', attrs: { alt: '假圖' } },
+        { type: 'rich_text', content: '<p>富文字假句子。</p>' },
+      ].map((b, i) => ({ id: String(i), ...b }))
+    );
+    expect(selfConsistent(html).map((u) => u.text)).toEqual([
+      '純文字段落 <假> & 符號。',
+      '帶標記的段落。',
+      '舊格式引用假句。',
+      '富文字假句子。',
+    ]);
   });
 });
 
@@ -245,7 +410,20 @@ describe('效能', () => {
     const result = alignSentences(root, units);
     const elapsed = performance.now() - started;
 
-    expect(result.coverage).toBe(1);
+    expect(result.manifestCoverage).toBe(1);
     expect(elapsed).toBeLessThan(3000);
+  });
+
+  it('五千個相同句子且開頭少一句', () => {
+    const units = Array.from({ length: 5000 }, () => ({ text: '……' }));
+    const root = document.createElement('div');
+    root.innerHTML = '<p>……</p>'.repeat(4999);
+
+    const started = performance.now();
+    const result = alignSentences(root, units);
+    const elapsed = performance.now() - started;
+
+    expect(result.matched).toBe(4999);
+    expect(elapsed).toBeLessThan(10_000);
   });
 });
