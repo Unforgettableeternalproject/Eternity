@@ -143,7 +143,7 @@ const formatShortDate = (d: Date) =>
   <!-- ─────────── FILTER ─────────── -->
   <section
     class="px-4 sm:px-6 lg:px-10 xl:px-[72px] py-4"
-    style="background: var(--q-paper-soft); border-top: 1px solid var(--q-line); border-bottom: 1px solid var(--q-line); position: sticky; top: 72px; z-index: 4;"
+    style="background: var(--q-paper-soft); border-top: 1px solid var(--q-line); border-bottom: 1px solid var(--q-line); position: sticky; top: calc(72px + var(--test-banner-h, 0px)); z-index: 4;"
   >
     <div
       class="max-w-screen-xl mx-auto flex flex-wrap justify-between items-center gap-4"
