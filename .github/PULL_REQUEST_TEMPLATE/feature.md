@@ -25,4 +25,5 @@
 
 ### 合併方式
 
-> 使用 **Squash and merge**
+> 使用 **Create a merge commit**
+> develop 保留開發歷史，不使用 squash

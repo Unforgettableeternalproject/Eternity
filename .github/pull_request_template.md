@@ -17,5 +17,5 @@
 ### 確認清單
 
 - [ ] PR 標題符合命名規範
-- [ ] 使用 **Squash and merge** 合併
+- [ ] 合併方式正確：併入 develop 用 **Create a merge commit**，併入 main 用 **Squash and merge**
 - [ ] 相關測試通過
