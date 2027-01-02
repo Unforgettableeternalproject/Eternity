@@ -91,6 +91,7 @@ import {
 } from './page-versions';
 import { handleUepRoutes } from './uep-auth';
 import { handleSubscriptionRoutes } from './uep-subscription';
+import { handleResendWebhookRoutes } from './resend-webhook';
 import {
   adminClientIp,
   checkAdminLoginThrottle,
@@ -2099,6 +2100,15 @@ export default {
     // ---- 大廳限定權杖的路由範圍（必須排在所有路由之前） ----
     const lobbyDenied = lobbyScopeGate(request, env, path, cors);
     if (lobbyDenied) return lobbyDenied;
+
+    // ---- 寄信服務的 webhook（以簽章驗證，不走登入）----
+    const webhookResponse = await handleResendWebhookRoutes(
+      path,
+      request,
+      env,
+      cors
+    );
+    if (webhookResponse) return webhookResponse;
 
     // ---- 讀者訂閱路由（含匿名 POST；handleUepRoutes 會對未匹配的 /api/uep/* 回 404，須排在前面） ----
     const subscriptionResponse = await handleSubscriptionRoutes(

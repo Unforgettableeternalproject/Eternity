@@ -30,6 +30,7 @@ declare namespace Cloudflare {
     RESEND_API_KEY?: string;
     MAIL_FROM?: string;
     MAIL_TEST_ALLOWLIST?: string;
+    RESEND_WEBHOOK_SECRET?: string;
 
     // ===== Service Bindings =====
     VISITOR_COUNTER?: Fetcher;

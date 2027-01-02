@@ -17,6 +17,9 @@
  * 驗證過則只退訂。
  *
  * 啟用中的訂閱不能改信箱（須先取消）；其他帳號已啟用的信箱不寄驗證信。
+ *
+ * 寄信服務回報的永久退信與投訴走 `suppressReported`：不論有沒有驗證過，
+ * 一律列入抑制名單並退訂。
  */
 
 import { escapeHtml, trimOrigin } from './mail-content';
@@ -103,6 +106,37 @@ export async function suppressEmail(
   reason: SuppressionReason
 ): Promise<void> {
   await suppressionInsert(db, await emailHash(email), reason).run();
+}
+
+/** 同一信箱雜湊的 pending 與 active 列改為退訂 */
+function unsubscribeHashStatement(
+  db: D1Database,
+  hash: string,
+  now: string
+): D1PreparedStatement {
+  return db
+    .prepare(
+      `UPDATE uep_subscriptions
+       SET status = 'unsubscribed', verify_token_hash = NULL, verify_expires_at = NULL, updated_at = ?
+       WHERE email_hash = ? AND status IN ('pending', 'active')`
+    )
+    .bind(now, hash);
+}
+
+/**
+ * 寄信服務回報的退信或投訴：列入抑制名單，同時讓該信箱的訂閱離開 active，
+ * 讀者才能改訂其他信箱。重複呼叫結果不變。
+ */
+export async function suppressReported(
+  db: D1Database,
+  email: string,
+  reason: Exclude<SuppressionReason, 'rejected'>
+): Promise<void> {
+  const hash = await emailHash(email);
+  await db.batch([
+    suppressionInsert(db, hash, reason),
+    unsubscribeHashStatement(db, hash, new Date().toISOString()),
+  ]);
 }
 
 async function isSuppressed(db: D1Database, hash: string): Promise<boolean> {
@@ -385,13 +419,7 @@ async function rejectAddress(db: D1Database, hash: string): Promise<void> {
            (SELECT 1 FROM uep_subscriptions WHERE email_hash = ?1 AND verified_at IS NOT NULL)`
       )
       .bind(hash, now),
-    db
-      .prepare(
-        `UPDATE uep_subscriptions
-         SET status = 'unsubscribed', verify_token_hash = NULL, verify_expires_at = NULL, updated_at = ?
-         WHERE email_hash = ? AND status IN ('pending', 'active')`
-      )
-      .bind(now, hash),
+    unsubscribeHashStatement(db, hash, now),
   ]);
 }
 

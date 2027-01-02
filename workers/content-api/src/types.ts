@@ -39,6 +39,8 @@ export interface Env {
   MAIL_FROM?: string;
   /** test 環境允許收信的地址，逗號分隔 */
   MAIL_TEST_ALLOWLIST?: string;
+  /** Resend webhook 的 signing secret（secret，`whsec_` 開頭） */
+  RESEND_WEBHOOK_SECRET?: string;
 }
 
 // ===== 內容區塊系統 =====

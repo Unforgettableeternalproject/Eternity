@@ -41,6 +41,28 @@ export interface BatchMailer {
   ): Promise<BatchResult>;
 }
 
+/** 寄信用的環境判斷；test 旗標優先，收件白名單不因其他旗標失效 */
+function mailEnvironment(
+  env: Pick<Env, 'ETERNITY_TEST_ENV' | 'ETERNITY_DEV'>
+): 'test' | 'dev' | 'production' {
+  if (env.ETERNITY_TEST_ENV === 'true') return 'test';
+  return env.ETERNITY_DEV === 'true' ? 'dev' : 'production';
+}
+
+/**
+ * 寄出的每封信都帶的標籤。寄信服務的 webhook 會回帶，退信與投訴事件靠它
+ * 認出是不是本環境寄出的訂閱信：同一個帳號下還有其他環境與其他用途的信。
+ * 值只能用 ASCII 英數、底線與連字號。
+ */
+export function mailTags(
+  env: Pick<Env, 'ETERNITY_TEST_ENV' | 'ETERNITY_DEV'>
+): Record<string, string> {
+  return {
+    eternity_env: mailEnvironment(env),
+    eternity_category: 'subscription',
+  };
+}
+
 export type MailerEnv = Pick<
   Env,
   | 'RESEND_API_KEY'
@@ -91,6 +113,10 @@ export function createMailer(
     text: message.text,
     html: message.html,
     ...(message.headers ? { headers: message.headers } : {}),
+    tags: Object.entries(mailTags(env)).map(([name, value]) => ({
+      name,
+      value,
+    })),
   });
 
   return {
@@ -99,7 +125,7 @@ export function createMailer(
         console.warn('[mailer] 未寄出：缺 RESEND_API_KEY 或 MAIL_FROM');
         return { kind: 'not_configured' };
       }
-      const isTest = env.ETERNITY_TEST_ENV === 'true';
+      const isTest = mailEnvironment(env) === 'test';
       const allowed = messages.map(
         (message) => !isTest || isAllowedInTest(env, message.to)
       );
@@ -148,10 +174,10 @@ export function createMailer(
     },
 
     async send(message) {
-      const isTest = env.ETERNITY_TEST_ENV === 'true';
+      const isTest = mailEnvironment(env) === 'test';
       if (!env.RESEND_API_KEY || !env.MAIL_FROM) {
         // 本機沒有寄信設定時印出內文，供手動開啟其中的連結
-        if (env.ETERNITY_DEV === 'true' && !isTest) {
+        if (mailEnvironment(env) === 'dev') {
           console.log(`[mailer] 未寄出，信件內文：\n${message.text}`);
         } else {
           console.warn('[mailer] 未寄出：缺 RESEND_API_KEY 或 MAIL_FROM');

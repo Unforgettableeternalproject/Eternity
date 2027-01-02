@@ -41,6 +41,8 @@ UEP_SITE_URL = "https://uep.unforgettableeternalproject.com"
 # 本 Worker 的對外網址：信中的一鍵退訂連結以它組成（排程寄信時沒有請求可取）
 API_PUBLIC_URL = "https://eternity-content-api.ptyc4076.workers.dev"
 # 寄信另需 RESEND_API_KEY（secret）與 MAIL_FROM（寄件者）；任一缺少時不寄信
+# 退信與投訴的 webhook 另需 RESEND_WEBHOOK_SECRET（secret，每個環境各一組）；
+# 缺少時 /api/webhooks/resend 一律拒絕
 # visitor-counter Worker base URL — /api/widget/discord-stats 由此拿文件站訪客數
 # 缺失時該欄位回 null，端點仍 200
 VISITOR_API_URL = "https://eternity-visitor-counter.ptyc4076.workers.dev"
@@ -87,6 +89,7 @@ UEP_SITE_URL = "https://staging.eternity-uep.pages.dev"
 API_PUBLIC_URL = "https://eternity-content-api-test.ptyc4076.workers.dev"
 # 寄信另需 RESEND_API_KEY、MAIL_FROM，且只寄給 MAIL_TEST_ALLOWLIST 內的地址；
 # 收件地址屬個資，以 wrangler secret 設定，不寫進本檔
+# RESEND_WEBHOOK_SECRET 同樣以 wrangler secret 設定（test 專屬的那一組）
 # Worker 內部旗標：test env 才啟用 /api/test/reset 等測試專屬端點
 ETERNITY_TEST_ENV = "true"
 

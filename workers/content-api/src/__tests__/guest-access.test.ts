@@ -32,6 +32,7 @@ import guestViewSource from '../guest-view.ts?raw';
 import guestContract from './fixtures/guest-contract.json';
 import indexSource from '../index.ts?raw';
 import pageVersionsSource from '../page-versions.ts?raw';
+import resendWebhookSource from '../resend-webhook.ts?raw';
 import rootRoutesSource from '../root-routes.ts?raw';
 import type { Env } from '../types';
 import uepAuthSource from '../uep-auth.ts?raw';
@@ -700,6 +701,8 @@ const ROUTES: Record<string, Route> = {
     kind: 'public',
     get: ['/api/root/assets/x.png'],
   },
+  // 只收 POST，以簽章驗證；匿名 GET 走 404
+  '/api/webhooks/resend': { kind: 'no-get', get: ['/api/webhooks/resend'] },
   '/api/uep/': { kind: 'not-a-route' },
   '/api/uep/alias/roll': { kind: 'public', get: ['/api/uep/alias/roll'] },
   '/api/uep/auth/register': { kind: 'no-get' },
@@ -738,6 +741,7 @@ const ROUTER_SOURCES = [
   pageVersionsSource,
   adminVisibilitySource,
   adminMailSource,
+  resendWebhookSource,
 ];
 
 function routesInSource(): Set<string> {
@@ -800,6 +804,7 @@ describe('匿名可達 GET 的清單', () => {
     expect(handlers).toEqual([
       'handleAdminMailRoutes',
       'handlePageVersionRoutes',
+      'handleResendWebhookRoutes',
       'handleRootRoutes',
       'handleSubscriptionRoutes',
       'handleUepRoutes',

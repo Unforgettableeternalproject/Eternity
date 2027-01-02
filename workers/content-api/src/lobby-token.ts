@@ -155,7 +155,7 @@ function bearerToken(request: Request): string | null {
 }
 
 /** 長度不同直接 false；長度相同時逐字元比對，不提早結束 */
-function timingSafeEqual(a: string, b: string): boolean {
+export function timingSafeEqual(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) {

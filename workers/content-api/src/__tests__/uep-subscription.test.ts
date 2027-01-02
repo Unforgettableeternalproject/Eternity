@@ -1142,6 +1142,10 @@ describe('寄信器', () => {
       text: 't',
       html: '<p>t</p>',
       headers: message.headers,
+      tags: [
+        { name: 'eternity_env', value: 'production' },
+        { name: 'eternity_category', value: 'subscription' },
+      ],
     });
   });
 
