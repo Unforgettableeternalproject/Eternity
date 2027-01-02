@@ -1,5 +1,6 @@
 /**
- * 認證節流（/api/uep/auth/register、/api/uep/auth/login、/api/auth/login）
+ * 認證節流（/api/uep/auth/register、/api/uep/auth/login、/api/auth/login），
+ * 以及訂閱驗證信的寄送節流
  *
  * 取代原本「失敗時 setTimeout 200ms」的作法——那個延遲只拖慢單一連線，
  * 並行發出的請求各睡各的，字典攻擊完全不受影響；公開註冊更是連上限都沒有。
@@ -48,6 +49,21 @@ const REGISTER_IP_LIMIT = 5;
 const ADMIN_LOGIN_WINDOW = 900; // 15 分鐘
 const ADMIN_LOGIN_IP_LIMIT = 30;
 const ADMIN_LOGIN_PAIR_LIMIT = 5;
+
+/** 訂閱驗證信：同一帳號、以及同一 IP 的窗口與上限 */
+const SUBSCRIPTION_MAIL_WINDOW = 3600;
+const SUBSCRIPTION_MAIL_ACCOUNT_LIMIT = 3;
+const SUBSCRIPTION_MAIL_IP_LIMIT = 10;
+export const SUBSCRIPTION_MAIL_ACCOUNT_DAILY_LIMIT = 5;
+
+/** 訂閱驗證信：同一收件信箱、以及全站的每日上限（跨帳號與 IP 合計） */
+const VERIFICATION_DAY_WINDOW = 24 * 3600;
+export const VERIFICATION_RECIPIENT_DAILY_LIMIT = 3;
+/** 免費寄信方案每日 100 封，其餘留給聯絡表單與通知信 */
+export const VERIFICATION_SITE_DAILY_LIMIT = 40;
+export const VERIFICATION_SITE_KEY = 'subscribe:site';
+export const verificationRecipientKey = (emailHash: string) =>
+  `subscribe:rcpt:${emailHash}`;
 
 /** 登入頁轉送訪客 IP 用的標頭；簽章時間容許的誤差秒數 */
 const FORWARDED_IP_HEADER = 'X-Eternity-Client-IP';
@@ -173,11 +189,17 @@ export async function adminClientIp(
   return direct ? normalizeIp(direct) : null;
 }
 
-/** 節流表可能還沒 migrate（0027）——缺表時一律放行，不讓認證整個掛掉 */
-function isMissingTable(err: unknown): boolean {
+/**
+ * 判斷是否為缺表錯誤。預設查節流表——它可能還沒 migrate（0027），
+ * 缺表時一律放行，不讓認證整個掛掉。
+ */
+export function isMissingTable(
+  err: unknown,
+  table = 'uep_auth_throttle'
+): boolean {
   return (
     err instanceof Error &&
-    /no such table: uep_auth_throttle/i.test(err.message)
+    err.message.toLowerCase().includes(`no such table: ${table}`)
   );
 }
 
@@ -379,6 +401,88 @@ export async function checkRegisterThrottle(
     };
   }
   return { limited: false, retryAfter: 0 };
+}
+
+/**
+ * 寄訂閱驗證信前的來源與帳號節流。呼叫即計入一次嘗試，被某一層擋下時
+ * 不再計入後面的層。
+ */
+export async function checkSubscriptionMailThrottle(
+  db: D1Database,
+  ip: string | null,
+  userId: number,
+  now = Math.floor(Date.now() / 1000)
+): Promise<ThrottleVerdict> {
+  const buckets: {
+    key: string;
+    limit: number;
+    window: number;
+    reason: 'ip' | 'account';
+  }[] = [
+    {
+      key: `subscribe:uid:${userId}`,
+      limit: SUBSCRIPTION_MAIL_ACCOUNT_LIMIT,
+      window: SUBSCRIPTION_MAIL_WINDOW,
+      reason: 'account',
+    },
+    {
+      key: `subscribe:uid-day:${userId}`,
+      limit: SUBSCRIPTION_MAIL_ACCOUNT_DAILY_LIMIT,
+      window: VERIFICATION_DAY_WINDOW,
+      reason: 'account',
+    },
+  ];
+  if (ip) {
+    buckets.unshift({
+      key: `ip:${ip}:subscribe-mail`,
+      limit: SUBSCRIPTION_MAIL_IP_LIMIT,
+      window: SUBSCRIPTION_MAIL_WINDOW,
+      reason: 'ip',
+    });
+  }
+
+  for (const { key, limit, window, reason } of buckets) {
+    const bucket = await bump(db, key, window, now);
+    if (bucket && bucket.count > limit) {
+      return {
+        limited: true,
+        retryAfter: Math.max(1, bucket.windowStart + window + 1 - now),
+        reason,
+      };
+    }
+  }
+  return { limited: false, retryAfter: 0 };
+}
+
+/**
+ * 收件信箱與全站兩層的額度檢查，呼叫即計入一次。信箱以雜湊為鍵。
+ * 信箱層擋下時不計入全站，單一信箱耗不掉全站額度。
+ */
+export async function consumeVerificationQuota(
+  db: D1Database,
+  emailHash: string,
+  now = Math.floor(Date.now() / 1000)
+): Promise<boolean> {
+  const recipient = await bump(
+    db,
+    verificationRecipientKey(emailHash),
+    VERIFICATION_DAY_WINDOW,
+    now
+  );
+  if (recipient && recipient.count > VERIFICATION_RECIPIENT_DAILY_LIMIT) {
+    return false;
+  }
+  const site = await bump(
+    db,
+    VERIFICATION_SITE_KEY,
+    VERIFICATION_DAY_WINDOW,
+    now
+  );
+  if (site && site.count > VERIFICATION_SITE_DAILY_LIMIT) {
+    console.warn('[subscription] 驗證信已達全站每日上限，本次未寄出');
+    return false;
+  }
+  return true;
 }
 
 /** cron 清理：移除窗口早已過期的桶（鎖定中的保留） */

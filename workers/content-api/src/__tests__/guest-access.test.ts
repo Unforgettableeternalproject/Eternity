@@ -34,6 +34,7 @@ import pageVersionsSource from '../page-versions.ts?raw';
 import rootRoutesSource from '../root-routes.ts?raw';
 import type { Env } from '../types';
 import uepAuthSource from '../uep-auth.ts?raw';
+import uepSubscriptionSource from '../uep-subscription.ts?raw';
 import {
   expireGuestRestrictionCache,
   readGuestRestriction,
@@ -80,6 +81,8 @@ async function call(
     method: init.method ?? 'GET',
     headers,
     body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    // 轉址的端點看它自己的回應，不跟著走
+    redirect: 'manual',
   });
   const text = await res.text();
   let json: any = null;
@@ -672,6 +675,17 @@ const ROUTES: Record<string, Route> = {
   '/api/uep/auth/login': { kind: 'no-get' },
   '/api/uep/auth/me': { kind: 'auth', get: ['/api/uep/auth/me'] },
   '/api/uep/progress': { kind: 'auth', get: ['/api/uep/progress'] },
+  '/api/uep/subscription': { kind: 'auth', get: ['/api/uep/subscription'] },
+  // 只收 POST；匿名 GET 走 404
+  '/api/uep/subscription/verify': {
+    kind: 'no-get',
+    get: ['/api/uep/subscription/verify'],
+  },
+  // GET 只轉址到前台頁面
+  '/api/uep/subscription/unsubscribe': {
+    kind: 'public',
+    get: ['/api/uep/subscription/unsubscribe'],
+  },
   '/api/uep/admin/users': { kind: 'auth', get: ['/api/uep/admin/users'] },
   '/^\\/api\\/uep\\/admin\\/users\\/(\\d+)(\\/restore|\\/progress)?$/': {
     kind: 'auth',
@@ -689,6 +703,7 @@ const ROUTER_SOURCES = [
   indexSource,
   rootRoutesSource,
   uepAuthSource,
+  uepSubscriptionSource,
   pageVersionsSource,
   adminVisibilitySource,
 ];
@@ -753,6 +768,7 @@ describe('匿名可達 GET 的清單', () => {
     expect(handlers).toEqual([
       'handlePageVersionRoutes',
       'handleRootRoutes',
+      'handleSubscriptionRoutes',
       'handleUepRoutes',
       'handleVisibilityRoutes',
     ]);

@@ -29,6 +29,14 @@ export interface Env {
    * 白名單放行、其餘 fail closed，才不會讓部署疏漏變成靜默的認證繞過。
    */
   ETERNITY_DEV?: string;
+  /** 文件站的對外網址，信中的頁面連結以它組成 */
+  UEP_SITE_URL?: string;
+  /** Resend 的 API key（secret） */
+  RESEND_API_KEY?: string;
+  /** 寄件者，例如 `名稱 <位址>` */
+  MAIL_FROM?: string;
+  /** test 環境允許收信的地址，逗號分隔 */
+  MAIL_TEST_ALLOWLIST?: string;
 }
 
 // ===== 內容區塊系統 =====
@@ -290,6 +298,19 @@ export interface UepUserRow {
   admin_note: string | null;
   deleted_at: string | null;
   created_at: string;
+  updated_at: string;
+}
+
+/** uep_subscriptions 資料列；時間欄位皆為 ISO 8601 */
+export interface UepSubscriptionRow {
+  user_id: number;
+  email: string;
+  email_hash: string;
+  status: 'pending' | 'active' | 'unsubscribed';
+  verify_token_hash: string | null;
+  verify_expires_at: string | null;
+  verified_at: string | null;
+  consented_at: string | null;
   updated_at: string;
 }
 

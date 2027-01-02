@@ -90,6 +90,7 @@ import {
   type VersionContext,
 } from './page-versions';
 import { handleUepRoutes } from './uep-auth';
+import { handleSubscriptionRoutes } from './uep-subscription';
 import {
   adminClientIp,
   checkAdminLoginThrottle,
@@ -2096,6 +2097,16 @@ export default {
     // ---- 大廳限定權杖的路由範圍（必須排在所有路由之前） ----
     const lobbyDenied = lobbyScopeGate(request, env, path, cors);
     if (lobbyDenied) return lobbyDenied;
+
+    // ---- 讀者訂閱路由（含匿名 POST；handleUepRoutes 會對未匹配的 /api/uep/* 回 404，須排在前面） ----
+    const subscriptionResponse = await handleSubscriptionRoutes(
+      path,
+      request.method,
+      request,
+      env,
+      cors
+    );
+    if (subscriptionResponse) return subscriptionResponse;
 
     // ---- UEP 讀者路由（/api/uep/*，含公開的註冊/登入，必須在 API_TOKEN guard 之前） ----
     const uepResponse = await handleUepRoutes(

@@ -39,6 +39,7 @@ import {
   checkRegisterThrottle,
   clearBucket,
   clientIp,
+  isMissingTable,
   type ThrottleVerdict,
 } from './uep-throttle';
 import {
@@ -185,8 +186,8 @@ function adminUser(row: UepUserRow & { has_progress: number }) {
 // ===== 註冊 =====
 
 const USERNAME_RE = /^[a-zA-Z0-9][a-zA-Z0-9_-]{2,31}$/;
-// 寬鬆 email 格式檢查（真正的驗證交給之後的信箱確認機制，S5 只存字串）
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+// 寬鬆的 email 格式檢查，不確認信箱是否存在
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 async function handleRegister(
   body: UepRegisterRequest,
@@ -912,6 +913,23 @@ async function handleAdminDeleteUser(
   cors: Record<string, string>
 ): Promise<Response> {
   const now = new Date().toISOString();
+  /* 訂閱先刪：這一步失敗就不刪帳號，避免留下已刪帳號的信箱。條件與下面
+     的軟刪除相同，刪不掉的帳號不會丟訂閱。還原帳號不恢復訂閱。 */
+  try {
+    await db
+      .prepare(
+        `DELETE FROM uep_subscriptions WHERE user_id IN
+           (SELECT id FROM uep_users WHERE id = ? AND deleted_at IS NULL AND is_active = 0)`
+      )
+      .bind(userId)
+      .run();
+  } catch (err) {
+    if (!isMissingTable(err, 'uep_subscriptions')) {
+      console.error('[uep-admin] 刪除訂閱失敗，帳號未刪除');
+      return json({ ok: false, error: '刪除失敗，請稍後再試' }, 500, cors);
+    }
+  }
+
   /* 只有已停用的帳號可以刪。刪除是清單上最容易點錯的一格，而「先停用、
      確認沒事再刪」讓誤刪需要兩個刻意的動作。停用本身可以直接復原，
      刪除雖然是軟刪但要走另一個端點。 */

@@ -31,8 +31,14 @@ async function hmacKey(raw: BufferSource): Promise<CryptoKey> {
   );
 }
 
-/** 缺 secret 時只有本機開發可用固定值；其餘回 null，不簽也不收 */
-async function mediaKey(env: SecretEnv): Promise<CryptoKey | null> {
+/**
+ * 由 JWT_SECRET 以用途前綴衍生 HMAC 子金鑰。缺 secret 時只有本機開發可用
+ * 固定值；其餘回 null，不簽也不收。
+ */
+export async function purposeKey(
+  env: SecretEnv,
+  purpose: string
+): Promise<CryptoKey | null> {
   const secret =
     env.JWT_SECRET ||
     (env.ETERNITY_DEV === 'true' ? 'uep-dev-jwt-secret' : null);
@@ -40,7 +46,21 @@ async function mediaKey(env: SecretEnv): Promise<CryptoKey | null> {
   const encoder = new TextEncoder();
   const root = await hmacKey(encoder.encode(secret));
   return hmacKey(
-    await crypto.subtle.sign('HMAC', root, encoder.encode(PURPOSE))
+    await crypto.subtle.sign('HMAC', root, encoder.encode(purpose))
+  );
+}
+
+export function base64Url(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+export function fromBase64Url(value: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(
+    atob(value.replace(/-/g, '+').replace(/_/g, '/')),
+    (c) => c.charCodeAt(0)
   );
 }
 
@@ -48,7 +68,7 @@ export async function issueMediaToken(
   env: SecretEnv,
   nowMs: number = Date.now()
 ): Promise<string | null> {
-  const key = await mediaKey(env);
+  const key = await purposeKey(env, PURPOSE);
   if (!key) return null;
   const expires = (Math.floor(nowMs / 1000 / SLOT_SECONDS) + 2) * SLOT_SECONDS;
   const signature = new Uint8Array(
@@ -58,11 +78,7 @@ export async function issueMediaToken(
       new TextEncoder().encode(String(expires))
     )
   );
-  const b64 = btoa(String.fromCharCode(...signature))
-    .replace(/\+/g, '-')
-    .replace(/\//g, '_')
-    .replace(/=+$/, '');
-  return `${expires}.${b64}`;
+  return `${expires}.${base64Url(signature)}`;
 }
 
 export async function verifyMediaToken(
@@ -81,12 +97,9 @@ export async function verifyMediaToken(
   ) {
     return false;
   }
-  const key = await mediaKey(env);
+  const key = await purposeKey(env, PURPOSE);
   if (!key) return false;
-  const signature = Uint8Array.from(
-    atob(match[2].replace(/-/g, '+').replace(/_/g, '/')),
-    (c) => c.charCodeAt(0)
-  );
+  const signature = fromBase64Url(match[2]);
   return crypto.subtle.verify(
     'HMAC',
     key,

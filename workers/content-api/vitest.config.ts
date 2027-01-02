@@ -26,6 +26,7 @@ export default defineConfig(async () => {
           bindings: {
             JWT_SECRET: 'test-jwt-secret',
             ALLOWED_ORIGINS: 'http://localhost:4321',
+            UEP_SITE_URL: 'https://site.example.com',
             TEST_MIGRATIONS: JSON.stringify(migrations),
             // T-10.5：啟用 test env 專屬路由（/api/test/reset）
             // 所有 Worker 測試均在 test env 下執行，符合測試目的
@@ -41,6 +42,7 @@ export default defineConfig(async () => {
       // 與其他套件的測試接連執行時 I/O 飽和，單項測試會撞破預設的 5 秒上限；
       // 理由同 apps/uep/vitest.config.ts 的 testTimeout
       testTimeout: 20_000,
+      hookTimeout: 20_000,
     },
   };
 });

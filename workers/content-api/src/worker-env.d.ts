@@ -25,6 +25,10 @@ declare namespace Cloudflare {
     JWT_SECRET?: string;
     BOOTSTRAP_TOKEN?: string;
     VISITOR_API_URL?: string;
+    UEP_SITE_URL?: string;
+    RESEND_API_KEY?: string;
+    MAIL_FROM?: string;
+    MAIL_TEST_ALLOWLIST?: string;
 
     // ===== Service Bindings =====
     VISITOR_COUNTER?: Fetcher;
