@@ -40,7 +40,7 @@ export default function DraftSend({
   detail: CampaignDetail | null;
   dirty: boolean;
   onStale: (fresh: CampaignDetail) => void;
-  onLeft: (id: string) => void;
+  onLeft: (id: string, note?: string) => void;
 }) {
   const [preview, setPreview] = useState<Preview | null>(null);
   const [email, setEmail] = useState('');
@@ -150,7 +150,14 @@ export default function DraftSend({
     setBusy(null);
     setReview(null);
     if (!now.data) return;
-    if (now.data.status !== 'draft') onLeft(detail.id);
+    if (now.data.status === 'sending') {
+      const later =
+        target.label === '正式環境' ? '正式環境的每日排程之後也會寄出。' : '';
+      onLeft(
+        detail.id,
+        `這封通知已經確認寄出，但目前沒有在逐批寄送，要按「繼續寄送」才會接著寄。${later}`
+      );
+    } else if (now.data.status !== 'draft') onLeft(detail.id);
     else if (stale) reloadStale(now.data);
   };
 
@@ -251,6 +258,9 @@ export default function DraftSend({
             <p className="vis-target">目標：{target.label}</p>
             <p>主旨：{review.detail.subject}</p>
             <p>收件人數：{review.overview.recipients}</p>
+            <p className="vis-muted">
+              這是目前的人數，實際名單以按下確認當下為準。
+            </p>
           </div>
           {otherSending && (
             <p className="mail-warn">

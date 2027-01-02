@@ -145,6 +145,13 @@ async function loop(mine: number, id: string, base: string) {
   }
 }
 
+/** 迴圈停下後，伺服器端那封是否可能仍是寄送狀態 */
+export const mayStillSend = (s: RunnerState) =>
+  // 錯誤碼比先前批次回覆的狀態新
+  s.error !== 'campaign_paused' &&
+  s.error !== 'campaign_cancelled' &&
+  (!s.campaign || s.campaign.status === 'sending');
+
 /** 開始逐批寄送；已有另一封在寄送時回 false */
 export function startSending(id: string, base: string, subject = ''): boolean {
   if (isSending()) return state.campaignId === id;

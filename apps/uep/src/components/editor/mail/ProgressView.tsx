@@ -1,5 +1,11 @@
 /** 確認後的寄送進度與操作 */
-import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 
 import {
   cancelCampaign,
@@ -13,8 +19,8 @@ import {
 import {
   formatTime,
   isQuotaPause,
-  PAUSE_FAILED_NOTE,
   PAUSE_LABEL,
+  pauseFailedNote,
   STATUS_LABEL,
 } from './mailLogic';
 import { ConfirmButton, ErrorNote, type MailEnv } from './mailShared';
@@ -39,10 +45,13 @@ const COUNT_LABELS = [
 export default function ProgressView({
   env,
   id,
+  initialNotice = '',
   onBack,
 }: {
   env: MailEnv;
   id: string;
+  /** 進到這一頁時要先說明的事 */
+  initialNotice?: string;
   onBack: () => void;
 }) {
   const runner = useSyncExternalStore(
@@ -52,9 +61,14 @@ export default function ProgressView({
   );
   const [detail, setDetail] = useState<CampaignDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [notice, setNotice] = useState('');
+  const [notice, setNotice] = useState(initialNotice);
   const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState<'cancel' | 'retry' | null>(null);
+  const [asking, setAsking] = useState<'resume' | 'cancel' | 'retry' | null>(
+    null
+  );
+  const heading = useRef<HTMLHeadingElement>(null);
+  /** 只有最後一次讀取可以更新畫面 */
+  const loadSeq = useRef(0);
   const { report, guard, target } = env;
   const mailReady = !env.blocked;
 
@@ -72,7 +86,9 @@ export default function ProgressView({
   const revision = active ? -1 : runner.revision;
 
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     const res = await fetchCampaign(id);
+    if (seq !== loadSeq.current) return;
     if (res.ok && res.data) setDetail(res.data);
     else setError(`讀取失敗。${report(res)}`);
   }, [id, report]);
@@ -138,7 +154,14 @@ export default function ProgressView({
     if (res.ok) after?.(res.data as T);
   };
 
+  /** 確認區收合後原按鈕多半停用或消失，焦點移到標題 */
+  const answer = () => {
+    setAsking(null);
+    heading.current?.focus();
+  };
+
   const resume = () => {
+    answer();
     if (!guard()) return;
     setError(null);
     setNotice('');
@@ -158,6 +181,13 @@ export default function ProgressView({
     if (mine) stopSending();
     void act(() => run(id), failed, undefined, failedNote);
   };
+
+  const resumable = live && !active && !stuck;
+  const pausable =
+    active ||
+    status === 'sending' ||
+    (status === 'paused' && isQuotaPause(pauseReason));
+  const cancellable = active || live;
 
   // 重試只把失敗的放回待寄，暫停中的不會因此開始寄
   const retry = () =>
@@ -193,7 +223,9 @@ export default function ProgressView({
       <ErrorNote text={error} />
 
       <section className="vis-card" aria-labelledby="mail-progress">
-        <h3 id="mail-progress">寄送進度</h3>
+        <h3 id="mail-progress" ref={heading} tabIndex={-1}>
+          寄送進度
+        </h3>
         <p>{view.subject}</p>
         <p>
           狀態：<strong>{STATUS_LABEL[status]}</strong>
@@ -228,43 +260,41 @@ export default function ProgressView({
         )}
         {env.blocked && <p className="mail-warn">{env.blocked}</p>}
 
-        <div className="vis-actions">
-          {live && !active && !stuck && (
-            <button
-              type="button"
-              className="vis-btn vis-btn--primary"
-              disabled={!canSend}
-              onClick={resume}
-            >
-              繼續寄送
-            </button>
-          )}
-          {(active ||
-            status === 'sending' ||
-            (status === 'paused' && isQuotaPause(pauseReason))) && (
-            <button
-              type="button"
-              className="vis-btn"
-              disabled={busy}
-              onClick={() =>
-                halt(pauseCampaign, '暫停失敗。', PAUSE_FAILED_NOTE)
-              }
-            >
-              暫停
-            </button>
-          )}
-          {(active || live) && (
-            <ConfirmButton
-              label="取消寄送"
-              question="取消後未寄出的信不會再寄，確定嗎？"
-              confirmText="確定取消"
-              open={asking === 'cancel'}
-              disabled={busy}
-              onOpen={() => setAsking('cancel')}
-              onCancel={() => setAsking(null)}
-              onConfirm={() => halt(cancelCampaign, '取消失敗。')}
-            />
-          )}
+        {/* 前三顆一律在場只切換停用，狀態改變時不會有按鈕遞補位置 */}
+        <div className="vis-actions mail-actions">
+          <ConfirmButton
+            label="繼續寄送"
+            question={`會接著寄出待寄的 ${counts.queued + counts.sending} 封，確定嗎？`}
+            confirmText="確定繼續"
+            open={asking === 'resume' && resumable}
+            disabled={!resumable || !canSend}
+            onOpen={() => setAsking('resume')}
+            onCancel={() => setAsking(null)}
+            onConfirm={resume}
+          />
+          <button
+            type="button"
+            className="vis-btn"
+            disabled={!pausable || busy}
+            onClick={() =>
+              halt(pauseCampaign, '暫停失敗。', pauseFailedNote(target.label))
+            }
+          >
+            暫停
+          </button>
+          <ConfirmButton
+            label="取消寄送"
+            question="取消後未寄出的信不會再寄，確定嗎？"
+            confirmText="確定取消"
+            open={asking === 'cancel' && cancellable}
+            disabled={!cancellable || busy}
+            onOpen={() => setAsking('cancel')}
+            onCancel={() => setAsking(null)}
+            onConfirm={() => {
+              answer();
+              halt(cancelCampaign, '取消失敗。');
+            }}
+          />
           {!active && status !== 'cancelled' && counts.failed > 0 && (
             <ConfirmButton
               label={`重試失敗的 ${counts.failed} 封`}
@@ -278,7 +308,10 @@ export default function ProgressView({
               disabled={!canSend}
               onOpen={() => setAsking('retry')}
               onCancel={() => setAsking(null)}
-              onConfirm={retry}
+              onConfirm={() => {
+                answer();
+                retry();
+              }}
             />
           )}
         </div>

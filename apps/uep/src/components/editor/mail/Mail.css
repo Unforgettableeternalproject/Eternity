@@ -135,3 +135,26 @@
   border: 0;
   min-width: 0;
 }
+
+.mail .mail-banner {
+  position: sticky;
+  top: 0;
+  z-index: 5;
+  background: var(--bg-soft);
+}
+
+/* 靠左排列：某一顆出現或消失時，前面的按鈕不移位 */
+.mail .mail-actions {
+  justify-content: flex-start;
+}
+
+/* 窄螢幕是整頁捲動，這一層不可自成捲動容器，否則提示黏不住 */
+@media (max-width: 768px) {
+  .vis.mail {
+    overflow: visible;
+  }
+
+  .mail .mail-banner {
+    top: var(--test-banner-h, 0px);
+  }
+}

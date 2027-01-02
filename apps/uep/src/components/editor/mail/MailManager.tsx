@@ -17,11 +17,12 @@ import SendingBanner from './SendingBanner';
 import SubscribersPanel from './SubscribersPanel';
 import SuppressionsPanel from './SuppressionsPanel';
 import { fetchOverview, type MailOverview, type MailResult } from './mailApi';
-import { errorText } from './mailLogic';
+import { errorText, scheduleNote } from './mailLogic';
 import type { MailEnv } from './mailShared';
 import {
   getRunnerState,
   isSending,
+  mayStillSend,
   stopSending,
   subscribeRunner,
   TARGET_CHANGED,
@@ -38,7 +39,16 @@ const TABS = [
 type View =
   | { kind: 'list' }
   | { kind: 'draft'; id: string | null }
-  | { kind: 'progress'; id: string };
+  | { kind: 'progress'; id: string; note?: string };
+
+/** 切換環境時還在寄的那一封 */
+interface LeftBehind {
+  base: string;
+  label: string;
+  subject: string;
+  /** 本頁停下前正在寄送，不是推測 */
+  sure: boolean;
+}
 
 export default function MailManager() {
   const [tab, setTab] = useState<string>(TABS[0].id);
@@ -54,6 +64,7 @@ export default function MailManager() {
   const [notConfigured, setNotConfigured] = useState(false);
   const [authLost, setAuthLost] = useState(false);
   const [notice, setNotice] = useState('');
+  const [leftBehind, setLeftBehind] = useState<LeftBehind | null>(null);
   const targetRef = useRef(target);
   const runner = useSyncExternalStore(
     subscribeRunner,
@@ -99,6 +110,18 @@ export default function MailManager() {
 
   const switchTarget = useCallback(
     (message: string) => {
+      // 停止與重讀會清掉寄送狀態和原環境，要先記下
+      const run = getRunnerState();
+      const from = targetRef.current;
+      const sure = isSending(run) || run.error === TARGET_CHANGED;
+      if (sure || (run.phase === 'stopped' && mayStillSend(run))) {
+        setLeftBehind({
+          base: from.base,
+          label: from.label,
+          subject: run.campaign?.subject ?? run.subject,
+          sure,
+        });
+      }
       stopSending();
       reload();
       setNotice(message);
@@ -187,6 +210,8 @@ export default function MailManager() {
   return (
     <div className="vis mail">
       <p className="vis-target">目標：{target.label}</p>
+      {/* 必須是捲動容器的直接子元素，捲到下方才黏得住 */}
+      <SendingBanner env={env} runner={runner} />
       <div aria-live="polite">
         {notice && (
           <div className="vis-notice vis-toolbar">
@@ -197,6 +222,25 @@ export default function MailManager() {
               onClick={() => setNotice('')}
             >
               知道了
+            </button>
+          </div>
+        )}
+        {leftBehind && (
+          <div className="vis-error vis-toolbar">
+            <span>
+              {leftBehind.label}的通知「{leftBehind.subject}」
+              {leftBehind.sure ? '仍在' : '可能仍在'}寄送狀態
+              {leftBehind.base === target.base
+                ? '，可以從清單開啟它按「暫停」。'
+                : `，要切回${leftBehind.label}才能暫停。`}
+              {scheduleNote(leftBehind.label)}
+            </span>
+            <button
+              type="button"
+              className="vis-btn"
+              onClick={() => setLeftBehind(null)}
+            >
+              關閉提示
             </button>
           </div>
         )}
@@ -260,7 +304,6 @@ export default function MailManager() {
                 {overviewError}
               </div>
             )}
-            <SendingBanner env={env} runner={runner} />
             <OverviewPanel env={env} />
             {view.kind === 'list' && (
               <CampaignList
@@ -281,7 +324,7 @@ export default function MailManager() {
                 env={env}
                 initialId={view.id}
                 onBack={back}
-                onLeft={(id) => setView({ kind: 'progress', id })}
+                onLeft={(id, note) => setView({ kind: 'progress', id, note })}
               />
             )}
             {view.kind === 'progress' && (
@@ -289,6 +332,7 @@ export default function MailManager() {
                 key={view.id}
                 env={env}
                 id={view.id}
+                initialNotice={view.note}
                 onBack={back}
               />
             )}

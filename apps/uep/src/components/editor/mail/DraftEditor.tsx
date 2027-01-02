@@ -43,7 +43,7 @@ export default function DraftEditor({
   initialId: string | null;
   onBack: () => void;
   /** 這封信已經不是草稿 */
-  onLeft: (id: string) => void;
+  onLeft: (id: string, note?: string) => void;
 }) {
   const [detail, setDetail] = useState<CampaignDetail | null>(null);
   const [form, setForm] = useState<DraftForm>(EMPTY_FORM);

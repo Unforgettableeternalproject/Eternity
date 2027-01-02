@@ -1,5 +1,5 @@
 /** 草稿與寄送歷史 */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { fetchCampaigns, type CampaignSummary } from './mailApi';
 import { formatTime, PAUSE_LABEL, STATUS_LABEL } from './mailLogic';
@@ -21,9 +21,14 @@ export default function CampaignList({
   const [error, setError] = useState<string | null>(null);
   const { report } = env;
 
+  /** 只有最後一次讀取可以更新畫面 */
+  const loadSeq = useRef(0);
+
   const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
     setError(null);
     const res = await fetchCampaigns();
+    if (seq !== loadSeq.current) return;
     if (res.ok && res.data) setCampaigns(res.data.campaigns);
     else setError(`讀取清單失敗。${report(res)}`);
   }, [report]);

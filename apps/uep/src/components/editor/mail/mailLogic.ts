@@ -72,8 +72,13 @@ const FIELD_TEXT: Record<string, string> = {
   items: `項目最多 ${LIMITS.items} 個且不可重複，顯示文字各 ${LIMITS.label} 字以內。`,
 };
 
-export const PAUSE_FAILED_NOTE =
-  '伺服器端仍在寄送狀態，正式環境的每日排程可能續寄。';
+/** 只有正式環境有每日排程 */
+export const scheduleNote = (label: string) =>
+  label === '正式環境' ? '正式環境的每日排程可能續寄。' : '';
+
+/** 暫停請求的回應可能遺失，不能斷定伺服器端的狀態 */
+export const pauseFailedNote = (label: string) =>
+  `可能仍在寄送，請重新讀取確認。${scheduleNote(label)}`;
 
 export const isKnownError = (code: string | undefined) =>
   !!code && code in ERROR_TEXT;
