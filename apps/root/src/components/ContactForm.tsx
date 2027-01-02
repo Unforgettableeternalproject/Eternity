@@ -4,10 +4,16 @@ import StarterKit from '@tiptap/starter-kit';
 import Placeholder from '@tiptap/extension-placeholder';
 import Link from '@tiptap/extension-link';
 
+import { TURNSTILE_TOKEN_FIELD } from '../lib/turnstileShared';
+
+import { useTurnstile, type TurnstileProblem } from './useTurnstile';
+
 // ─── 型別 ────────────────────────────────────────────────────────
 interface ContactFormProps {
   locale: string;
   subjects: string[];
+  /** 有值時啟用人機驗證 */
+  turnstileSiteKey?: string;
 }
 
 // ─── 錯誤訊息 i18n ──────────────────────────────────────────────
@@ -17,6 +23,10 @@ const ERROR_MESSAGES: Record<string, { zh: string; en: string }> = {
     en: 'All fields are required.',
   },
   INVALID_EMAIL: { zh: '電子信箱格式不正確。', en: 'Invalid email format.' },
+  FIELD_TOO_LONG: {
+    zh: '內容太長了，請縮短後再送出。',
+    en: 'Your message is too long. Please shorten it and try again.',
+  },
   SERVICE_NOT_CONFIGURED: {
     zh: '郵件服務尚未設定，請聯繫管理員。',
     en: 'Email service not configured. Please contact administrator.',
@@ -28,6 +38,14 @@ const ERROR_MESSAGES: Record<string, { zh: string; en: string }> = {
   INTERNAL_ERROR: {
     zh: '伺服器發生錯誤，請稍後再試。',
     en: 'Internal server error. Please try again.',
+  },
+  VERIFICATION_REQUIRED: {
+    zh: '請完成人機驗證後再送出一次；若頁面上沒有驗證元件，請重新整理。',
+    en: 'Please complete the verification and send again. If you do not see it, reload the page.',
+  },
+  VERIFICATION_FAILED: {
+    zh: '人機驗證未通過，請重新驗證後再送出一次。',
+    en: 'Verification failed. Please verify again and resend.',
   },
   NETWORK_ERROR: {
     zh: '網路錯誤，請檢查你的連線。',
@@ -42,6 +60,29 @@ function localizeError(code: string | undefined, locale: string): string {
     ? '發送失敗，請稍後再試。'
     : 'Failed to send. Please try again.';
 }
+
+// ─── 人機驗證狀態文案 ───────────────────────────────────────────
+const VERIFICATION_NOTES: Record<
+  TurnstileProblem | 'pending',
+  { zh: string; en: string }
+> = {
+  pending: {
+    zh: '完成人機驗證後即可送出。若一直無法完成，請改用本頁的直接聯絡方式。',
+    en: 'Complete the verification to send. If it never finishes, please use the direct contact options on this page.',
+  },
+  load: {
+    zh: '人機驗證載入失敗（可能被瀏覽器擋下或網路中斷）。請重新整理頁面，或改用本頁的直接聯絡方式。',
+    en: 'Verification could not load (it may be blocked, or you are offline). Reload the page, or use the direct contact options on this page.',
+  },
+  error: {
+    zh: '人機驗證發生問題。請稍候重試，或改用本頁的直接聯絡方式。',
+    en: 'Verification ran into a problem. Wait a moment and retry, or use the direct contact options on this page.',
+  },
+  timeout: {
+    zh: '人機驗證逾時，請再驗證一次，或改用本頁的直接聯絡方式。',
+    en: 'Verification timed out. Please verify again, or use the direct contact options on this page.',
+  },
+};
 
 // ─── 輕量 TipTap 工具列 ─────────────────────────────────────────
 function MiniToolbar({ editor }: { editor: Editor | null }) {
@@ -293,7 +334,11 @@ function SuccessDialog({
 // ═══════════════════════════════════════════════════════════════════
 //  主元件
 // ═══════════════════════════════════════════════════════════════════
-export default function ContactForm({ locale, subjects }: ContactFormProps) {
+export default function ContactForm({
+  locale,
+  subjects,
+  turnstileSiteKey,
+}: ContactFormProps) {
   const [activeSubject, setActiveSubject] = useState(0);
   const [subjectText, setSubjectText] = useState('');
   const [name, setName] = useState('');
@@ -301,6 +346,15 @@ export default function ContactForm({ locale, subjects }: ContactFormProps) {
   const [sending, setSending] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
   const [error, setError] = useState('');
+
+  const {
+    containerRef: turnstileRef,
+    token: turnstileToken,
+    problem: turnstileProblem,
+    reset: resetTurnstile,
+  } = useTurnstile(turnstileSiteKey, locale);
+  const awaitingVerification = Boolean(turnstileSiteKey) && !turnstileToken;
+  const submitDisabled = sending || awaitingVerification;
 
   const editor = useEditor({
     immediatelyRender: false,
@@ -342,6 +396,7 @@ export default function ContactForm({ locale, subjects }: ContactFormProps) {
       const message = editor.getText();
       if (!message.trim()) return;
       if (!name.trim() || !email.trim()) return;
+      if (awaitingVerification) return;
 
       setSending(true);
       setError('');
@@ -358,6 +413,9 @@ export default function ContactForm({ locale, subjects }: ContactFormProps) {
             subject:
               subjectText || subjects[activeSubject]?.split(' · ')[0] || '',
             message: html,
+            ...(turnstileSiteKey && {
+              [TURNSTILE_TOKEN_FIELD]: turnstileToken,
+            }),
           }),
         });
         const result = await res.json();
@@ -376,10 +434,23 @@ export default function ContactForm({ locale, subjects }: ContactFormProps) {
       } catch {
         setError(localizeError('NETWORK_ERROR', locale));
       } finally {
+        resetTurnstile();
         setSending(false);
       }
     },
-    [editor, name, email, subjectText, activeSubject, subjects, locale]
+    [
+      editor,
+      name,
+      email,
+      subjectText,
+      activeSubject,
+      subjects,
+      locale,
+      turnstileSiteKey,
+      turnstileToken,
+      awaitingVerification,
+      resetTurnstile,
+    ]
   );
 
   return (
@@ -505,6 +576,33 @@ export default function ContactForm({ locale, subjects }: ContactFormProps) {
           </div>
         )}
 
+        {/* 人機驗證 */}
+        {turnstileSiteKey && (
+          <div>
+            <div ref={turnstileRef} />
+            {(awaitingVerification || turnstileProblem) && (
+              <p
+                id="contact-verification-note"
+                role="status"
+                style={{
+                  margin: '8px 0 0',
+                  fontSize: 13,
+                  lineHeight: 1.6,
+                  color: turnstileProblem
+                    ? 'var(--q-coral)'
+                    : 'var(--q-ink-soft)',
+                }}
+              >
+                {
+                  VERIFICATION_NOTES[turnstileProblem ?? 'pending'][
+                    locale === 'zh-tw' ? 'zh' : 'en'
+                  ]
+                }
+              </p>
+            )}
+          </div>
+        )}
+
         {/* Submit */}
         <div
           style={{
@@ -521,15 +619,18 @@ export default function ContactForm({ locale, subjects }: ContactFormProps) {
           </span>
           <button
             type="submit"
-            disabled={sending}
+            disabled={submitDisabled}
+            aria-describedby={
+              awaitingVerification ? 'contact-verification-note' : undefined
+            }
             style={{
               padding: '14px 32px',
               fontSize: 15,
               fontWeight: 600,
-              background: sending ? 'var(--q-ink-soft)' : 'var(--q-ink)',
+              background: submitDisabled ? 'var(--q-ink-soft)' : 'var(--q-ink)',
               color: 'var(--q-paper)',
               border: 'none',
-              cursor: sending ? 'not-allowed' : 'pointer',
+              cursor: submitDisabled ? 'not-allowed' : 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
               gap: 10,

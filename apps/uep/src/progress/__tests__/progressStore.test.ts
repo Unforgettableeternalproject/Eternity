@@ -7,6 +7,11 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 
 import { PROGRESS_STORAGE_KEY, normalizeState } from '../adapters';
+import {
+  cascadeVisibilityFlags,
+  withoutVisibilityFlags,
+} from '../cascadeFlags';
+import { buildProgressTreeAdapter, type AdapterTreeNode } from '../tree';
 import type { ProgressState, RemoteLoadResult } from '../types';
 
 async function freshStore() {
@@ -1379,8 +1384,7 @@ describe('sweepOrphanCompletions', () => {
     expect(uepProgress.getState().updatedAt).toBe(before);
   });
 
-  it('static-locked 頁面的 completed:* 亦視為孤兒清除', async () => {
-    // 靜態鎖頁面不可能被合法完成，即使 flag 存在也應被視為孤兒
+  it('static-locked 頁面的 completed:* 保留（鎖定是暫時的）', async () => {
     const nodes = new Map<string, { metadata: Record<string, unknown> }>([
       ['locked-page', { metadata: { locked: true, progressPage: true } }],
     ]);
@@ -1406,8 +1410,8 @@ describe('sweepOrphanCompletions', () => {
     );
     const { uepProgress } = await freshStore();
     const removed = uepProgress.sweepOrphanCompletions(tree);
-    expect(removed).toEqual(['completed:locked-page']);
-    expect(uepProgress.getState().flags).toEqual([]);
+    expect(removed).toEqual([]);
+    expect(uepProgress.getState().flags).toEqual(['completed:locked-page']);
   });
 
   it('清理後發 sweep 事件並持久化', async () => {
@@ -1436,6 +1440,127 @@ describe('sweepOrphanCompletions', () => {
     // 持久化：localStorage 已更新
     const raw = JSON.parse(window.localStorage.getItem(PROGRESS_STORAGE_KEY)!);
     expect(raw.flags).toEqual([]);
+  });
+});
+
+describe('sweepOrphanCompletions：鎖定與隱藏不清紀錄', () => {
+  type Node = AdapterTreeNode;
+
+  function page(
+    id: string,
+    metadata: Record<string, unknown>,
+    children: Node[] = []
+  ): Node {
+    return { id, pageType: 'section', metadata, children };
+  }
+
+  /** arc-a（一幕兩節）之後接 arc-b（一幕一節），全部是進度頁 */
+  function roots(
+    flags: Record<string, Record<string, unknown>> = {}
+  ): AdapterTreeNode[] {
+    const node = (id: string, children: Node[] = []) =>
+      page(id, { progressPage: true, ...flags[id] }, children);
+    return [
+      node('arc-a', [node('act-a', [node('a1'), node('a2')])]),
+      node('arc-b', [node('b1')]),
+      node('tail', []),
+    ];
+  }
+
+  const ALL = ['a1', 'a2', 'act-a', 'arc-a', 'b1', 'arc-b', 'tail'].map(
+    (id) => `completed:${id}`
+  );
+
+  async function sweep(served: AdapterTreeNode[], flags = ALL) {
+    window.localStorage.setItem(
+      PROGRESS_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        view: 'explorer',
+        observerEver: false,
+        flags,
+        completedPageIds: [],
+        islandsUnlocked: [],
+        pageMarkers: {},
+        updatedAt: '2026-07-03T00:00:00.000Z',
+      })
+    );
+    const { uepProgress } = await freshStore();
+    // 與 HistoryReader 相同的兩棵樹
+    const visible = cascadeVisibilityFlags(served).filter(
+      (node) => node.metadata?.hidden !== true
+    );
+    const removed = uepProgress.sweepOrphanCompletions(
+      buildProgressTreeAdapter(visible),
+      buildProgressTreeAdapter(withoutVisibilityFlags(served))
+    );
+    return { removed, flags: uepProgress.getState().flags };
+  }
+
+  it('前提：沒有任何鎖定時這組旗標全部成立', async () => {
+    expect((await sweep(roots())).removed).toEqual([]);
+  });
+
+  it.each([
+    ['幕', 'act-a'],
+    ['篇', 'arc-a'],
+    ['節本身', 'a1'],
+    ['中間的篇', 'arc-b'],
+  ])('鎖定%s：清掃後解鎖，旗標全數仍在', async (_label, id) => {
+    const result = await sweep(roots({ [id]: { locked: true } }));
+    expect(result.removed).toEqual([]);
+    expect(result.flags).toEqual(ALL);
+  });
+
+  it.each([
+    ['最上層', 'arc-a'],
+    ['中層', 'act-a'],
+  ])('隱藏%s頁面不清旗標', async (_label, id) => {
+    const result = await sweep(roots({ [id]: { hidden: true } }));
+    expect(result.removed).toEqual([]);
+  });
+
+  it('Worker 對鎖定頁回的存根（metadata 只剩鎖定標記）不清旗標', async () => {
+    const stub = { locked: true, redacted: true };
+    const served = roots();
+    const act = served[0].children![0];
+    act.metadata = stub;
+    for (const child of act.children!) child.metadata = stub;
+    expect((await sweep(served)).removed).toEqual([]);
+  });
+
+  it.each([
+    ['自己鎖定', 'b1'],
+    ['上層鎖定', 'arc-b'],
+    ['上層隱藏', 'arc-b'],
+  ])('%s的頁即使依賴不成立也不清', async (label, id) => {
+    const flag = label.includes('隱藏') ? { hidden: true } : { locked: true };
+    const result = await sweep(roots({ [id]: flag }), ['completed:b1']);
+    expect(result.removed).toEqual([]);
+  });
+
+  it('解鎖條件指向鎖定頁的其他頁面，完成紀錄也不清', async () => {
+    const served = roots({ a1: { locked: true } });
+    served[2].metadata = {
+      progressPage: true,
+      gate: { requiresFlags: ['completed:a1'] },
+    };
+    expect((await sweep(served)).removed).toEqual([]);
+  });
+
+  it('依賴鏈真的不成立的旗標仍照清，鎖定不在其中', async () => {
+    // b1 的前置（arc-a）沒完成
+    const result = await sweep(roots({ a1: { locked: true } }), [
+      'completed:a1',
+      'completed:b1',
+    ]);
+    expect(result.removed).toEqual(['completed:b1']);
+    expect(result.flags).toEqual(['completed:a1']);
+  });
+
+  it('樹裡沒有的頁面維持保守保留', async () => {
+    const result = await sweep(roots(), [...ALL, 'completed:gone']);
+    expect(result.flags).toContain('completed:gone');
   });
 });
 

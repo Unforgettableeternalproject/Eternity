@@ -21,6 +21,7 @@ import {
   isEffectivelyCompleted,
 } from '../../progress';
 import type { ProgressState, ProgressTreeAdapter } from '../../progress';
+import { cascadeVisibilityFlags } from '../../progress/cascadeFlags';
 import { getApiBase } from '../../lib/apiBase';
 import { navigateToZonePage } from '../zoneNavigation';
 import { contentFetch } from '../../lib/contentFetch';
@@ -449,7 +450,7 @@ export function fetchHistoryTree(): Promise<HistoryTreeNode[]> {
         error?: string;
       };
       if (!json.ok) throw new Error(json.error || 'API returned ok=false');
-      return json.data || [];
+      return cascadeVisibilityFlags(json.data || []);
     })().catch((err) => {
       treeCache = null;
       throw err;

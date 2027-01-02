@@ -23,6 +23,7 @@ import ZoneBootArt from '../zone/ZoneBootArt';
 import { useZoneBootReady } from '../zone/useZoneBootReady';
 import { useZoneRouter, pushUrl, clearUrl } from '../zone/useZoneRouter';
 import { activateEntityKey } from '../../embed';
+import { cascadeVisibilityFlags } from '../../progress/cascadeFlags';
 import {
   getSpoilerLevel,
   isHidden,
@@ -1147,7 +1148,7 @@ function EchoesReaderInner() {
         error?: string;
       };
       if (!json.ok) throw new Error(json.error || 'API returned ok=false');
-      setTree(json.data || []);
+      setTree(cascadeVisibilityFlags(json.data || []));
     } catch (err) {
       setTreeError(err instanceof Error ? err.message : String(err));
     } finally {

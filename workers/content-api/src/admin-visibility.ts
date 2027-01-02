@@ -29,8 +29,9 @@ import {
   resetRevocationCache,
   RevocationIncompleteError,
   withStaleFlag,
+  type RefsMark,
 } from './public-refs';
-import { parseMetadata } from './visibility';
+import { cascadeRows, parseMetadata } from './visibility';
 import type { Env, PageRow } from './types';
 
 /** 單次請求可指定的頁面數上限 */
@@ -57,7 +58,7 @@ function respond(
 async function onVisibilityChanged(
   env: Env,
   changedIds: string[],
-  before: number | null
+  before: RefsMark | null
 ): Promise<boolean> {
   return refreshPublicRefs(env, changedIds, before);
 }
@@ -83,7 +84,9 @@ async function listVisibility(
     flags: area === 'echoes' ? await context.flags() : new Set<string>(),
   };
   const readable = new Set(
-    rows.filter((row) => isReadableRow(row, gates)).map((row) => row.id)
+    cascadeRows(rows)
+      .filter((row) => isReadableRow(row, gates))
+      .map((row) => row.id)
   );
 
   const hasClosedAncestor = (row: PageRow): boolean => {

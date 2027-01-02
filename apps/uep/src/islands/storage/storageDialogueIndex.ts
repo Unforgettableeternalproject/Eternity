@@ -12,6 +12,7 @@
  * 快取到模組層 promise：一頁只抓一次，失敗不快取（下次進度變動重試）。
  */
 
+import { cascadeVisibilityFlags } from '../../progress/cascadeFlags';
 import { getApiBase } from '../../lib/apiBase';
 import { contentFetch } from '../../lib/contentFetch';
 
@@ -64,7 +65,7 @@ export function fetchStorageDialogueIndex(): Promise<StorageDialogueEntry[]> {
     })
     .then((json) => {
       if (!json.ok || !Array.isArray(json.data)) throw new Error('bad payload');
-      return flattenStuff(json.data);
+      return flattenStuff(cascadeVisibilityFlags(json.data));
     })
     .catch((error: unknown) => {
       cache = null;

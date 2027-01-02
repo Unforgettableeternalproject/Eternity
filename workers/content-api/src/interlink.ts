@@ -10,7 +10,12 @@
  * 也讓「軟刪除後 key 自動釋放」不需要任何額外程式碼。
  */
 
-import { isExcludedRow, isStaticallyLocked, parseMetadata } from './visibility';
+import {
+  isExcludedRow,
+  isStaticallyLocked,
+  loadCascade,
+  parseMetadata,
+} from './visibility';
 import {
   buildConceptsEntityIndex,
   collectConceptsKeyCandidates,
@@ -508,8 +513,11 @@ export async function findInterlinkAnchors(
     )
     .bind(keyType, keyValue)
     .all<InterlinkAnchorRow & { pageStatus: string; pageMetadata: string }>();
+  const cascade = opts.publicView ? await loadCascade(db, 'history') : null;
   const out: InterlinkAnchorRow[] = [];
   for (const { pageStatus, pageMetadata, ...anchor } of result.results || []) {
+    const inherited = cascade?.get(anchor.pageId);
+    if (inherited?.excluded || inherited?.locked) continue;
     // 訪客視角：草稿頁的錨點不出現；靜態鎖頁的錨點整筆不出現——
     // 錨點本身帶頁標題與標記文字，存根化後也沒有可觸發的內容
     if (

@@ -56,6 +56,10 @@ import {
 import { ZONES } from '../../data/zones';
 import { canonicalizePagePath } from '../../lib/pagePath';
 import EditorPageTree from './EditorPageTree';
+import {
+  ancestorVisibilityNotes,
+  type AncestorNode,
+} from './ancestorVisibility';
 import EditorInspector, {
   Section as InspectorSection,
 } from './EditorInspector';
@@ -338,6 +342,7 @@ export default function RichEditor({
     'idle' | 'saving' | 'saved' | 'error'
   >('idle');
   const [treeRefreshKey, setTreeRefreshKey] = useState(0);
+  const [pageTree, setPageTree] = useState<AncestorNode[]>([]);
   const [mobileTreeOpen, setMobileTreeOpen] = useState(false);
   const [mobileInspectorOpen, setMobileInspectorOpen] = useState(false);
   const [versionsOpen, setVersionsOpen] = useState(false);
@@ -2979,6 +2984,7 @@ export default function RichEditor({
               refreshKey={treeRefreshKey}
               beforeNavigate={handleBeforeNavigate}
               isDirty={isDirty}
+              onTreeLoaded={setPageTree}
             />
           </aside>
         )}
@@ -3219,6 +3225,7 @@ export default function RichEditor({
               onHiddenChange={setHidden}
               locked={locked}
               onLockedChange={setLocked}
+              ancestorNotes={ancestorVisibilityNotes(pageTree, parentId)}
               icon={icon}
               onIconChange={setIcon}
               description={description}

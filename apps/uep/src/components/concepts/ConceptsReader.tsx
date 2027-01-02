@@ -32,6 +32,7 @@ import { useScrollMemory } from '../zone/useScrollMemory';
 import ZoneBootArt from '../zone/ZoneBootArt';
 import { useZoneBootReady } from '../zone/useZoneBootReady';
 import { useZoneRouter, pushUrl, clearUrl } from '../zone/useZoneRouter';
+import { cascadeVisibilityFlags } from '../../progress/cascadeFlags';
 import { isHidden, isLocked, isLoginMask } from '../zone/contentVisibility';
 import { useEntityDragSource } from '../../islands';
 import {
@@ -1533,7 +1534,8 @@ export default function ConceptsReader() {
     try {
       const res = await contentFetch(`${API_BASE}/api/content/concepts/tree`);
       const json = await res.json();
-      if (json.ok && json.data) setTree(json.data as PageTreeNode[]);
+      if (json.ok && json.data)
+        setTree(cascadeVisibilityFlags(json.data as PageTreeNode[]));
     } catch (err) {
       setTreeError(err instanceof Error ? err.message : String(err));
     } finally {
@@ -1911,7 +1913,10 @@ export default function ConceptsReader() {
     }
 
     const meta = readingPage.metadata as Partial<ConceptsVariationMeta>;
-    const locked = isLocked(readingPage);
+    // 管理員身分讀到的單頁不含祖先的鎖，以樹節點（已套連帶）補判
+    const readingNode = flatNodes.find((n) => n.id === readingPage.id);
+    const locked =
+      isLocked(readingPage) || (!!readingNode && isLocked(readingNode));
     const stackDef = STACKS.find((s) => readingPage.slug.startsWith(s.slug));
     const style = meta.stack_style || stackDef?.style || 'dossier';
 

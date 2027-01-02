@@ -14,6 +14,8 @@ interface EditorInspectorProps {
   onHiddenChange: (v: boolean) => void;
   locked: boolean;
   onLockedChange: (v: boolean) => void;
+  /** 由上層頁面連帶到的狀態說明；勾選框只反映本頁自己的設定 */
+  ancestorNotes?: string[];
   icon: string;
   onIconChange: (v: string) => void;
   description: string;
@@ -51,6 +53,7 @@ export default function EditorInspector({
   onHiddenChange,
   locked,
   onLockedChange,
+  ancestorNotes,
   icon,
   onIconChange,
   description,
@@ -153,6 +156,11 @@ export default function EditorInspector({
           onChange={(e) => handleChange(onLockedChange)(e.target.checked)}
         />
       </div>
+      {ancestorNotes?.map((note) => (
+        <div key={note} className="ned-inspector-info">
+          {note}
+        </div>
+      ))}
 
       {visibilityFields}
 

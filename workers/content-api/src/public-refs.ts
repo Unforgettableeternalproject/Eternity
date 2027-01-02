@@ -25,6 +25,7 @@ import {
 } from './guest-view';
 import type { Env, PageRow } from './types';
 import { ALWAYS_PUBLIC_SQL, isGuestRestrictionEnabled } from './viewer-access';
+import { loadCascade, type Cascade } from './visibility';
 
 /** 資料變動時收回放行紀錄的 trigger（migration 0036、0037） */
 export const REVOCATION_TRIGGERS = [
@@ -388,21 +389,84 @@ async function rebuildOwners(
   return { refs: applied ? found.length : 0, applied };
 }
 
+/** `dependentsMark` 在寫入前留下的對照基準 */
+export interface RefsMark {
+  /** trigger 累計的相依收回次數 */
+  dependents: number;
+  /** 各頁由祖先連帶到的條件 */
+  ancestors: Cascade;
+}
+
+async function dependentsCount(db: D1Database): Promise<number | null> {
+  const row = await db
+    .prepare('SELECT dependents FROM public_refs_state WHERE id = 1')
+    .first<{ dependents: number }>();
+  return row?.dependents ?? null;
+}
+
 /**
- * 寫入前取得相依收回的計數，交給 `refreshPublicRefs` 比對。限制關閉或讀不到
- * 時回 null。
+ * 寫入前取得對照基準，交給 `refreshPublicRefs` 比對。限制關閉或讀不到時回
+ * null。
  */
-export async function dependentsMark(env: Env): Promise<number | null> {
+export async function dependentsMark(env: Env): Promise<RefsMark | null> {
   if (!(await isGuestRestrictionEnabled(env.CONTENT_DB))) return null;
   try {
-    const row = await env.CONTENT_DB.prepare(
-      'SELECT dependents FROM public_refs_state WHERE id = 1'
-    ).first<{ dependents: number }>();
-    return row?.dependents ?? null;
+    const dependents = await dependentsCount(env.CONTENT_DB);
+    if (dependents === null) return null;
+    return { dependents, ancestors: await loadCascade(env.CONTENT_DB) };
   } catch (error) {
     console.error('讀取引用狀態失敗：', error);
     return null;
   }
+}
+
+/**
+ * 因祖先條件變動（鎖定、隱藏、草稿、刪除、還原、搬移）而要一併重建的頁面。
+ * `pages` 是條件有變的子孫；`referrers` 是以它們為手動來源的條目頁——來源
+ * 不是 History 時 trigger 不會收回這些頁的引用。
+ */
+async function cascadeAffected(
+  db: D1Database,
+  before: Cascade
+): Promise<{ pages: string[]; referrers: string[] }> {
+  const after = await loadCascade(db);
+  const moved: string[] = [];
+  for (const [id, state] of after) {
+    const old = before.get(id);
+    if (
+      old &&
+      (old.excluded !== state.excluded ||
+        old.locked !== state.locked ||
+        old.hidden !== state.hidden)
+    ) {
+      moved.push(id);
+    }
+  }
+  if (moved.length === 0) return { pages: [], referrers: [] };
+
+  const pages: string[] = [];
+  for (const slice of chunks(moved, CHUNK)) {
+    const { results } = await db
+      .prepare(
+        `SELECT id FROM pages WHERE ${CANDIDATE} AND id IN (${marks(slice)})`
+      )
+      .bind(...slice)
+      .all<{ id: string }>();
+    pages.push(...(results || []).map((row) => row.id));
+  }
+
+  const { results } = await db
+    .prepare(
+      `SELECT id, content FROM pages
+       WHERE area = 'concepts' AND page_type = 'type' AND deleted_at IS NULL
+         AND instr(content, 'sourcePageIds') > 0`
+    )
+    .all<{ id: string; content: string }>();
+  const referrers = (results || [])
+    .filter((row) => moved.some((id) => row.content.includes(id)))
+    .map((row) => row.id);
+
+  return { pages, referrers };
 }
 
 /**
@@ -411,24 +475,36 @@ export async function dependentsMark(env: Env): Promise<number | null> {
  *
  * 回傳 true 表示還有 owner 的引用被收回而尚未重建，需要跑 backfill。哪些
  * 寫入會收回相依頁面由 trigger 決定，這裡只比對 `before`（寫入前的
- * `dependentsMark`）。寫入本身已經成功，這裡失敗不往外拋。
+ * `dependentsMark`）。祖先條件有變的子孫與引用它們的條目頁一併重建，超出
+ * 就地重建上限的部分由 backfill 補。寫入本身已經成功，這裡失敗不往外拋。
  */
 export async function refreshPublicRefs(
   env: Env,
   changedIds: string[],
-  before: number | null
+  before: RefsMark | null
 ): Promise<boolean> {
   if (changedIds.length === 0) return false;
   if (!(await isGuestRestrictionEnabled(env.CONTENT_DB))) return false;
   try {
+    const affected = before
+      ? await cascadeAffected(env.CONTENT_DB, before.ancestors)
+      : { pages: [], referrers: [] };
+    const owners = [
+      ...new Set([...changedIds, ...affected.referrers, ...affected.pages]),
+    ];
+    // 引用它們的條目頁先全部收回：超出上限沒重建到時不得沿用舊的放行紀錄
+    for (const slice of chunks(affected.referrers, CHUNK)) {
+      await env.CONTENT_DB.prepare(
+        `DELETE FROM public_asset_refs WHERE owner_id IN (${marks(slice)})`
+      )
+        .bind(...slice)
+        .run();
+    }
     const stale =
-      changedIds.length > INLINE_LIMIT ||
+      owners.length > INLINE_LIMIT ||
       before === null ||
-      (await dependentsMark(env)) !== before;
-    const { applied } = await rebuildOwners(
-      env,
-      changedIds.slice(0, INLINE_LIMIT)
-    );
+      (await dependentsCount(env.CONTENT_DB)) !== before.dependents;
+    const { applied } = await rebuildOwners(env, owners.slice(0, INLINE_LIMIT));
     return stale || !applied;
   } catch (error) {
     console.error('公開資產引用重建失敗（受影響的檔案暫不公開）：', error);

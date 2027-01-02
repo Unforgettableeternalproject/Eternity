@@ -15,7 +15,12 @@
  * 命名空間，同一首歌依 songType 只會有其中一種。
  */
 
-import { isExcludedRow, isStaticallyLocked } from './visibility';
+import {
+  applyCascade,
+  isExcludedRow,
+  isStaticallyLocked,
+  loadCascade,
+} from './visibility';
 
 /** 索引中的單筆條目摘要 */
 export interface EchoesEntityIndexEntry {
@@ -93,8 +98,12 @@ export async function buildEchoesEntityIndex(
     )
     .all<EchoesIndexRow>();
 
+  const rows = opts.publicView
+    ? applyCascade(result.results || [], await loadCascade(db, 'echoes'))
+    : result.results || [];
+
   const entries: EchoesEntityIndexEntry[] = [];
-  for (const row of result.results || []) {
+  for (const row of rows) {
     let meta: Record<string, unknown>;
     try {
       meta = JSON.parse(row.metadata || '{}') as Record<string, unknown>;

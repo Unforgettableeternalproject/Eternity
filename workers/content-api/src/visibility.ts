@@ -1,9 +1,11 @@
 /**
  * visibility.ts — 公開讀取端點的靜態可見度判定（伺服器端單一事實來源）
  *
- * 只處理「不需讀者進度即可判定、對所有讀者（含觀測者）一律成立」的條件：
+ * 只處理「不需讀者進度即可判定、對所有讀者（含觀測者）一律成立」的條件。
+ * 三種條件都沿容器向子孫連帶，在讀取時依祖先鏈判定、不改寫子頁的設定：
  *
- * 1. 排除：軟刪除（deleted_at）與 status='draft'——完全不出現
+ * 1. 排除：軟刪除（deleted_at）與 status='draft'——完全不出現。父頁不在
+ *    判定集合裡（已被查詢濾掉）視同排除
  * 2. 靜態鎖：`metadata.locked === true`（手動封存）——節點以存根保留
  *    （前端仍需要知道「這裡有東西但鎖著」），內容欄位剝除。
  *    前端 contentVisibility.getLockKind／echoesVisibility／visualsVisibility
@@ -14,10 +16,10 @@
  * 解鎖了，在這裡剝除等於讓可解鎖的讀者永遠拿不回內容。alwaysLocked 對
  * 觀測者放行，同屬此類。
  *
- * 語意對齊前端：`locked` 只看節點本身，不沿容器向子孫繼承（`effectiveGate`
- * 只繼承 progressPage 鏈旗標；progress/tree.ts 對 locked 也只跳過節點本身）。
+ * 3. hidden：列表排除、by-id 反查保留；這裡只負責連帶，排不排除由各端點決定
  *
- * hidden 維持既有語意（列表排除、by-id 反查保留），不在這裡決定。
+ * 公開端點先用 `applyCascade` 把祖先的條件併進列的 metadata，之後的逐列判定
+ * 只看列本身即可。管理端回應不套用。
  */
 
 type Dict = Record<string, unknown>;
@@ -72,6 +74,142 @@ export function isPubliclyListed(row: {
   const meta = parseMetadata(row.metadata);
   if (!meta) return false;
   return !isHiddenMeta(meta) && !isStaticallyLocked(meta);
+}
+
+// ===== 祖先連帶 =====
+
+/** 判定祖先鏈需要的欄位 */
+export interface VisibilityNode {
+  id: string;
+  parent_id?: string | null;
+  status?: string | null;
+  deleted_at?: string | null;
+  metadata?: unknown;
+}
+
+/** 由祖先（不含頁面本身）連帶下來的條件 */
+export interface AncestorState {
+  excluded: boolean;
+  locked: boolean;
+  hidden: boolean;
+}
+
+export type Cascade = ReadonlyMap<string, AncestorState>;
+
+const OPEN: AncestorState = { excluded: false, locked: false, hidden: false };
+const EXCLUDED: AncestorState = { ...OPEN, excluded: true };
+
+/** 祖先鏈查詢的深度上限，同時擋住 parent_id 成環 */
+const MAX_DEPTH = 32;
+
+/** 集合內每一頁由祖先連帶到的條件；父頁不在集合裡或成環視為排除 */
+export function resolveAncestors(nodes: readonly VisibilityNode[]): Cascade {
+  const byId = new Map(nodes.map((node) => [node.id, node]));
+  const states = new Map<string, AncestorState>();
+  const visiting = new Set<string>();
+
+  const resolve = (node: VisibilityNode): AncestorState => {
+    const known = states.get(node.id);
+    if (known) return known;
+    if (!node.parent_id) {
+      states.set(node.id, OPEN);
+      return OPEN;
+    }
+    const parent = byId.get(node.parent_id);
+    if (!parent || visiting.has(node.id)) return EXCLUDED;
+    visiting.add(node.id);
+    const above = resolve(parent);
+    visiting.delete(node.id);
+    const meta = parseMetadata(parent.metadata);
+    const state: AncestorState = {
+      excluded: above.excluded || isExcludedRow(parent),
+      locked: above.locked || isStaticallyLocked(meta),
+      hidden: above.hidden || isHiddenMeta(meta),
+    };
+    states.set(node.id, state);
+    return state;
+  };
+
+  for (const node of nodes) states.set(node.id, resolve(node));
+  return states;
+}
+
+/**
+ * 把祖先的條件套到列上：祖先已排除的列整列拿掉；祖先鎖定或隱藏的列在
+ * metadata 補上與自己勾選相同的標記。不在 `cascade` 裡的列原樣保留。
+ * 輸入的列不會被改動。
+ */
+export function applyCascade<T extends { id: string; metadata?: unknown }>(
+  rows: readonly T[],
+  cascade: Cascade
+): T[] {
+  const out: T[] = [];
+  for (const row of rows) {
+    const state = cascade.get(row.id);
+    if (state?.excluded) continue;
+    if (!state || (!state.locked && !state.hidden)) {
+      out.push(row);
+      continue;
+    }
+    const own = parseMetadata(row.metadata);
+    // 只是上層隱藏、自己的 metadata 又解析失敗：原樣保留。換成只帶隱藏標記
+    // 的物件會讓原本因此讀不到的頁變成可讀。上層鎖定仍照樣套上。
+    if (!own && typeof row.metadata === 'string' && !state.locked) {
+      out.push(row);
+      continue;
+    }
+    const meta: Dict = {
+      ...(own ?? {}),
+      ...(state.locked ? { locked: true } : {}),
+      ...(state.hidden ? { hidden: true } : {}),
+    };
+    out.push({
+      ...row,
+      metadata: typeof row.metadata === 'string' ? JSON.stringify(meta) : meta,
+    });
+  }
+  return out;
+}
+
+/** 列集合本身含完整父子結構時使用 */
+export function cascadeRows<T extends VisibilityNode>(rows: readonly T[]): T[] {
+  return applyCascade(rows, resolveAncestors(rows));
+}
+
+const NODE_COLS = 'id, parent_id, status, deleted_at, metadata';
+
+/** 整區（不指定則全站）的連帶條件；給只查葉子頁的端點用 */
+export async function loadCascade(
+  db: D1Database,
+  area?: string
+): Promise<Cascade> {
+  const query = `SELECT ${NODE_COLS} FROM pages`;
+  const statement = area
+    ? db.prepare(`${query} WHERE area = ?`).bind(area)
+    : db.prepare(query);
+  const { results } = await statement.all<VisibilityNode>();
+  return resolveAncestors(results || []);
+}
+
+/** 單一頁面的連帶條件，一次查詢取回整條祖先鏈；頁面不存在時回空集合 */
+export async function loadPageCascade(
+  db: D1Database,
+  id: string
+): Promise<Cascade> {
+  const { results } = await db
+    .prepare(
+      `WITH RECURSIVE chain(id, parent_id, status, deleted_at, metadata, level) AS (
+         SELECT ${NODE_COLS}, 0 FROM pages WHERE id = ?
+         UNION ALL
+         SELECT p.id, p.parent_id, p.status, p.deleted_at, p.metadata, c.level + 1
+         FROM pages p JOIN chain c ON p.id = c.parent_id
+         WHERE c.level < ${MAX_DEPTH}
+       )
+       SELECT ${NODE_COLS} FROM chain`
+    )
+    .bind(id)
+    .all<VisibilityNode>();
+  return resolveAncestors(results || []);
 }
 
 // ===== 存根 =====

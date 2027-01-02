@@ -1,0 +1,59 @@
+[
+  {
+    "name": "上層鎖定套到整支子孫",
+    "nodes": [
+      { "id": "a", "parent": null, "metadata": { "locked": true } },
+      { "id": "b", "parent": "a", "metadata": {} },
+      { "id": "c", "parent": "b", "metadata": {} },
+      { "id": "d", "parent": null, "metadata": {} }
+    ],
+    "expected": { "a": ["locked"], "b": ["locked"], "c": ["locked"], "d": [] }
+  },
+  {
+    "name": "中層隱藏只往下套",
+    "nodes": [
+      { "id": "a", "parent": null, "metadata": {} },
+      { "id": "b", "parent": "a", "metadata": { "hidden": true } },
+      { "id": "c", "parent": "b", "metadata": {} }
+    ],
+    "expected": { "a": [], "b": ["hidden"], "c": ["hidden"] }
+  },
+  {
+    "name": "hidden 為 1 視同隱藏",
+    "nodes": [
+      { "id": "a", "parent": null, "metadata": { "hidden": 1 } },
+      { "id": "b", "parent": "a", "metadata": {} }
+    ],
+    "expected": { "a": ["hidden"], "b": ["hidden"] }
+  },
+  {
+    "name": "locked 只認 true",
+    "nodes": [
+      { "id": "a", "parent": null, "metadata": { "locked": 1 } },
+      { "id": "b", "parent": "a", "metadata": { "locked": "true" } },
+      { "id": "c", "parent": "b", "metadata": { "hidden": "true" } }
+    ],
+    "expected": { "a": [], "b": [], "c": [] }
+  },
+  {
+    "name": "鎖定與隱藏各自累加，子頁的 false 蓋不掉上層",
+    "nodes": [
+      { "id": "a", "parent": null, "metadata": { "locked": true } },
+      {
+        "id": "b",
+        "parent": "a",
+        "metadata": { "hidden": true, "locked": false }
+      },
+      {
+        "id": "c",
+        "parent": "b",
+        "metadata": { "locked": false, "hidden": false }
+      }
+    ],
+    "expected": {
+      "a": ["locked"],
+      "b": ["hidden", "locked"],
+      "c": ["hidden", "locked"]
+    }
+  }
+]

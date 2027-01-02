@@ -22,6 +22,7 @@ import {
 } from '../../islands';
 import { getApiBase } from '../../lib/apiBase';
 import { canonicalizePagePath } from '../../lib/pagePath';
+import { cascadeVisibilityFlags } from '../../progress/cascadeFlags';
 import { useProgress, buildProgressTreeAdapter } from '../../progress';
 import { resolveGalleryImages } from '../../visuals';
 import type { ResolvedGalleryImage } from '../../visuals';
@@ -692,7 +693,7 @@ function VisualsReaderInner() {
         return;
       }
       const json = await res.json();
-      if (json.ok) setTree(json.data || []);
+      if (json.ok) setTree(cascadeVisibilityFlags(json.data || []));
     } catch (err) {
       console.error('fetchTree error:', err);
       setTreeError(err instanceof Error ? err.message : String(err));
@@ -1639,14 +1640,25 @@ function VisualsReaderInner() {
   function renderSubcat() {
     if (!activeSubcatId) return null;
     const subcatNode = findNodeById(tree, activeSubcatId);
-    if (!subcatNode) {
-      // 不公開的子分類查不到節點：呈現遮罩，不停在載入中
-      return guest && tree.length > 0 ? (
+    // `?subcat=` 直達：hidden 一律視為不存在，與畫廊相同
+    if (subcatNode && isHidden(subcatNode)) {
+      return (
         <div className="visuals-subcat-page">
-          <LoginMask />
+          <ZoneStateDisplay kind="error" message="這個子分類不存在。" large />
         </div>
-      ) : (
-        <ZoneStateDisplay kind="loading" />
+      );
+    }
+    if (!subcatNode) {
+      if (tree.length === 0) return <ZoneStateDisplay kind="loading" />;
+      // 樹已載入仍查不到節點：訪客呈現遮罩，其餘視為不存在，不停在載入中
+      return (
+        <div className="visuals-subcat-page">
+          {guest ? (
+            <LoginMask />
+          ) : (
+            <ZoneStateDisplay kind="error" message="這個子分類不存在。" large />
+          )}
+        </div>
       );
     }
 

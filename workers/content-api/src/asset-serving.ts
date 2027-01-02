@@ -10,7 +10,41 @@ import { requireJwtOrApiToken } from './auth';
 import { verifyMediaToken } from './media-token';
 import { isRevocationReady } from './public-refs';
 import { loginRequiredResponse, readGuestRestriction } from './viewer-access';
+import { resolveAncestors, type VisibilityNode } from './visibility';
 import type { Env } from './types';
+
+/**
+ * 引用這個檔案的頁面裡，是否至少一個沒有被祖先鎖定或排除。放行紀錄只在
+ * 資料變動時收回該頁本身的列，祖先的條件在讀取時判定。
+ */
+async function hasOpenRef(db: D1Database, key: string): Promise<boolean> {
+  const [owners, chain] = await db.batch([
+    db
+      .prepare('SELECT owner_id FROM public_asset_refs WHERE asset_key = ?')
+      .bind(key),
+    db
+      .prepare(
+        `WITH RECURSIVE chain(id, parent_id, status, deleted_at, metadata) AS (
+           SELECT id, parent_id, status, deleted_at, metadata FROM pages
+           WHERE id IN (SELECT owner_id FROM public_asset_refs WHERE asset_key = ?)
+           UNION
+           SELECT p.id, p.parent_id, p.status, p.deleted_at, p.metadata
+           FROM pages p JOIN chain c ON p.id = c.parent_id
+         )
+         SELECT * FROM chain`
+      )
+      .bind(key),
+  ]);
+  const nodes = chain.results as unknown as VisibilityNode[];
+  const cascade = resolveAncestors(nodes);
+  return (owners.results as unknown as { owner_id: string }[]).some(
+    ({ owner_id }) => {
+      const state = cascade.get(owner_id);
+      // 站台首頁不是頁面列，沒有祖先
+      return !state || (!state.excluded && !state.locked);
+    }
+  );
+}
 
 /** 放行依據；`open` 代表限制關閉，`unknown` 代表讀不到開關狀態 */
 type Grant = 'open' | 'unknown' | 'public' | 'private';
@@ -42,12 +76,7 @@ async function resolveGrant(
   // 收回機制不完整時，現有的放行紀錄不可信
   if (!(await isRevocationReady(env.CONTENT_DB))) return null;
   try {
-    const ref = await env.CONTENT_DB.prepare(
-      'SELECT 1 AS ok FROM public_asset_refs WHERE asset_key = ? LIMIT 1'
-    )
-      .bind(key)
-      .first<{ ok: number }>();
-    return ref ? 'public' : null;
+    return (await hasOpenRef(env.CONTENT_DB, key)) ? 'public' : null;
   } catch (error) {
     console.error('查詢公開資產引用失敗，視為非公開：', error);
     return null;

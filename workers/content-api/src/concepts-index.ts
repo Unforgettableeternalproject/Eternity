@@ -19,7 +19,13 @@
  * - diff:    subcategories[*].sections[*].entries
  */
 
-import { isExcludedRow, isHiddenMeta, isStaticallyLocked } from './visibility';
+import {
+  applyCascade,
+  isExcludedRow,
+  isHiddenMeta,
+  isStaticallyLocked,
+  loadCascade,
+} from './visibility';
 
 // ===== 回應形狀 =====
 
@@ -404,8 +410,13 @@ export async function buildConceptsEntityIndex(
       status: string;
     }>();
 
+  const rows =
+    opts.publicOnly || opts.publicView
+      ? applyCascade(result.results || [], await loadCascade(db, 'concepts'))
+      : result.results || [];
+
   const entries: EntityIndexEntry[] = [];
-  for (const row of result.results || []) {
+  for (const row of rows) {
     let metadata: Dict | null = null;
     try {
       metadata = asDict(JSON.parse(row.metadata));

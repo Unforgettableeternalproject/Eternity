@@ -11,6 +11,7 @@
 
 import { getApiBase } from '../lib/apiBase';
 import { buildProgressTreeAdapter } from '../progress';
+import { cascadeVisibilityFlags } from '../progress/cascadeFlags';
 import type { AdapterTreeNode, ProgressTreeAdapter } from '../progress';
 import { contentFetch } from '../lib/contentFetch';
 
@@ -30,7 +31,7 @@ export function fetchZoneProgressTree(
     })
     .then((json) => {
       if (!json.ok || !Array.isArray(json.data)) throw new Error('bad payload');
-      return buildProgressTreeAdapter(json.data);
+      return buildProgressTreeAdapter(cascadeVisibilityFlags(json.data));
     })
     .catch((error: unknown) => {
       cache.delete(zone); // 失敗不快取，下次觸發重試
